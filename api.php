@@ -158,6 +158,22 @@ if ($action === 'update_pseudo') {
     ]);
 }
 
+if ($action === 'list_tags') {
+    ensure_tags_tables($pdo);
+
+    $payload = [
+        'ok'       => true,
+        'all_tags' => get_all_tags($pdo),
+    ];
+
+    $gameId = isset($_POST['game_id']) ? (int) $_POST['game_id'] : 0;
+    if ($gameId > 0) {
+        $payload['game_tags'] = get_game_tags($pdo, $gameId);
+    }
+
+    json_response($payload);
+}
+
 if ($action === 'create_tag') {
     ensure_tags_tables($pdo);
 

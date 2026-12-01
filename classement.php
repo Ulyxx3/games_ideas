@@ -120,7 +120,7 @@ $rankingData = [
             }
         })();
     </script>
-    <link rel="stylesheet" href="assets/style.css">
+    <link rel="stylesheet" href="assets/style.css?v=<?= @filemtime(__DIR__ . '/assets/style.css') ?: 1 ?>">
 </head>
 <body>
     <header class="topbar">
@@ -298,7 +298,7 @@ $rankingData = [
     </dialog>
 
     <script id="rankingData" type="application/json"><?= json_encode($rankingData, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?></script>
-    <script src="assets/app.js"></script>
-    <script src="assets/classement.js"></script>
+    <script src="assets/app.js?v=<?= @filemtime(__DIR__ . '/assets/app.js') ?: 1 ?>"></script>
+    <script src="assets/classement.js?v=<?= @filemtime(__DIR__ . '/assets/classement.js') ?: 1 ?>"></script>
 </body>
 </html>

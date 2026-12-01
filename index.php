@@ -263,7 +263,7 @@ if ($siteUnlocked) {
             }
         })();
     </script>
-    <link rel="stylesheet" href="assets/style.css">
+    <link rel="stylesheet" href="assets/style.css?v=<?= @filemtime(__DIR__ . '/assets/style.css') ?: 1 ?>">
 </head>
 <body>
 
@@ -717,7 +717,18 @@ if ($siteUnlocked) {
 
                 <div class="field">
                     <span>Tags</span>
-                    <div class="tag-selector" id="editGameTagsList"></div>
+                    <div class="tag-selector" id="editGameTagsList">
+                        <?php if (!empty($allTags)): ?>
+                            <?php foreach ($allTags as $tag): ?>
+                                <label class="tag-check">
+                                    <input type="checkbox" name="tag_ids[]" value="<?= (int) $tag['id'] ?>">
+                                    <span><?= e($tag['name']) ?></span>
+                                </label>
+                            <?php endforeach; ?>
+                        <?php else: ?>
+                            <span class="muted">Aucun tag pour l'instant — crée-en ci-dessous.</span>
+                        <?php endif; ?>
+                    </div>
                 </div>
 
                 <label class="field">
@@ -745,10 +756,10 @@ if ($siteUnlocked) {
         </div>
     </dialog>
     <script>
-        window.__ALL_TAGS__ = <?= json_encode($allTags, JSON_UNESCAPED_UNICODE) ?>;
+        window.__ALL_TAGS__ = <?= json_encode($allTags, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
     </script>
 <?php endif; ?>
 
-<script src="assets/app.js"></script>
+<script src="assets/app.js?v=<?= @filemtime(__DIR__ . '/assets/app.js') ?: 1 ?>"></script>
 </body>
 </html>

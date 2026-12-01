@@ -548,6 +548,31 @@
         });
     }
 
+    function syncTagsFromServer(gameId, onDone) {
+        var fd = new FormData();
+        fd.append('action', 'list_tags');
+        if (gameId > 0) {
+            fd.append('game_id', String(gameId));
+        }
+        postApi(fd).then(function (data) {
+            if (!data.ok) {
+                return;
+            }
+            if (Array.isArray(data.all_tags)) {
+                allTags = data.all_tags;
+                refreshAddGameTagsList();
+            }
+            var freshIds = Array.isArray(data.game_tags)
+                ? data.game_tags.map(function (gt) { return Number(gt.id); })
+                : null;
+            if (typeof onDone === 'function') {
+                onDone(freshIds);
+            }
+        }).catch(function () {
+            // Garde l'état local si le rafraîchissement échoue
+        });
+    }
+
     if (quickCreateTagForm) {
         quickCreateTagForm.addEventListener('submit', function (ev) {
             ev.preventDefault();
@@ -625,6 +650,7 @@
             var tgid = Number(openTagBtn.dataset.gameId);
             var row = document.getElementById('game-' + tgid);
             var titleNode = row ? row.querySelector('.game-title') : null;
+            var initialTagIds = parseTagIds(openTagBtn.dataset.tagIds);
             if (tagModalGameId) {
                 tagModalGameId.value = String(tgid);
             }
@@ -638,13 +664,18 @@
                 tagModalFeedback.textContent = '';
                 tagModalFeedback.className = 'modal-feedback';
             }
-            renderTagModalPills(tgid, parseTagIds(openTagBtn.dataset.tagIds));
+            renderTagModalPills(tgid, initialTagIds);
             gameTagsModal.showModal();
+            syncTagsFromServer(tgid, function (freshIds) {
+                renderTagModalPills(tgid, freshIds !== null ? freshIds : initialTagIds);
+            });
             return;
         }
 
         var editBtn = ev.target.closest('.js-edit-game');
         if (editBtn && editGameModal) {
+            var editGid = Number(editBtn.dataset.gameId || 0);
+            var editInitialTagIds = parseTagIds(editBtn.dataset.tagIds);
             document.getElementById('editGameId').value = editBtn.dataset.gameId || '';
             document.getElementById('editGameTitle').value = editBtn.dataset.title || '';
             document.getElementById('editGamePrice').value = editBtn.dataset.price || '0.00';
@@ -654,7 +685,7 @@
             if (storeUrlField) {
                 storeUrlField.value = editBtn.dataset.storeUrl || '';
             }
-            renderTagCheckboxes(editGameTagsList, parseTagIds(editBtn.dataset.tagIds));
+            renderTagCheckboxes(editGameTagsList, editInitialTagIds);
             var newTagsField = document.getElementById('editGameNewTags');
             if (newTagsField) {
                 newTagsField.value = '';
@@ -668,6 +699,9 @@
                 editGameFeedback.className = 'modal-feedback';
             }
             editGameModal.showModal();
+            syncTagsFromServer(editGid, function (freshIds) {
+                renderTagCheckboxes(editGameTagsList, freshIds !== null ? freshIds : editInitialTagIds);
+            });
             return;
         }
 
