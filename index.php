@@ -230,6 +230,8 @@ if ($siteUnlocked) {
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="<?= e($csrf) ?>">
     <title>Games Ideas — Votes entre potes</title>
+    <link rel="icon" type="image/png" href="assets/yoshi.png">
+    <link rel="apple-touch-icon" href="assets/yoshi.png">
     <script>
         (function () {
             try {
@@ -259,7 +261,7 @@ if ($siteUnlocked) {
 
         <section class="panel auth-card">
             <div class="auth-header">
-                <span class="brand-badge">🎮 Games Ideas</span>
+                <span class="brand-badge"><img src="assets/yoshi.png" alt="" class="brand-icon">Games Ideas</span>
                 <h1>Accès privé</h1>
                 <p class="muted">Entre le mot de passe du groupe pour voir la liste et voter.</p>
             </div>
@@ -286,7 +288,7 @@ if ($siteUnlocked) {
     <header class="topbar">
         <div class="topbar-inner">
             <div class="brand">
-                <span class="brand-badge">🎮 Games Ideas</span>
+                <span class="brand-badge"><img src="assets/yoshi.png" alt="" class="brand-icon">Games Ideas</span>
             </div>
             <div class="topbar-actions">
                 <button type="button" class="btn btn-ghost" id="themeToggle" aria-label="Changer de thème">
@@ -361,7 +363,7 @@ if ($siteUnlocked) {
     <header class="topbar">
         <div class="topbar-inner">
             <div class="brand">
-                <span class="brand-badge">🎮 Games Ideas</span>
+                <span class="brand-badge"><img src="assets/yoshi.png" alt="" class="brand-icon">Games Ideas</span>
                 <span class="games-count"><?= count($games) ?> jeu<?= count($games) > 1 ? 'x' : '' ?></span>
             </div>
 

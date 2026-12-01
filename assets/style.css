@@ -113,9 +113,20 @@ h1, h2, h3, p {
 }
 
 .brand-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
     font-weight: 700;
     font-size: 1.05rem;
     letter-spacing: -0.01em;
+}
+
+.brand-icon {
+    width: 26px;
+    height: 26px;
+    object-fit: contain;
+    border-radius: 6px;
+    flex-shrink: 0;
 }
 
 .games-count {
