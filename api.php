@@ -128,8 +128,112 @@ if ($action === 'update_avatar') {
     ]);
 }
 
+if ($action === 'update_pseudo') {
+    $stmt = $pdo->prepare('SELECT id, pseudo, avatar FROM users WHERE id = :id');
+    $stmt->execute([':id' => $userId]);
+    $user = $stmt->fetch();
+    if (!$user) {
+        json_response(['ok' => false, 'error' => 'Utilisateur introuvable.'], 404);
+    }
+
+    $pseudo = trim((string) ($_POST['pseudo'] ?? ''));
+    $len = function_exists('mb_strlen') ? mb_strlen($pseudo, 'UTF-8') : strlen($pseudo);
+    if ($len < 2 || $len > 60) {
+        json_response(['ok' => false, 'error' => 'Le pseudo doit contenir entre 2 et 60 caractères.'], 400);
+    }
+
+    $check = $pdo->prepare('SELECT id FROM users WHERE pseudo = :pseudo AND id != :id');
+    $check->execute([':pseudo' => $pseudo, ':id' => $userId]);
+    if ($check->fetch()) {
+        json_response(['ok' => false, 'error' => 'Ce pseudo est déjà pris par quelqu\'un d\'autre.'], 409);
+    }
+
+    $upd = $pdo->prepare('UPDATE users SET pseudo = :pseudo WHERE id = :id');
+    $upd->execute([':pseudo' => $pseudo, ':id' => $userId]);
+
+    json_response([
+        'ok'          => true,
+        'pseudo'      => $pseudo,
+        'avatar_html' => render_avatar_html($user['avatar'], $pseudo, 'avatar-sm'),
+    ]);
+}
+
+if ($action === 'create_tag') {
+    ensure_tags_tables($pdo);
+
+    $res = find_or_create_tag($pdo, (string) ($_POST['name'] ?? ''));
+    if (!$res['ok']) {
+        json_response(['ok' => false, 'error' => $res['error']], 400);
+    }
+
+    $tag = $res['tag'];
+    $payload = [
+        'ok'       => true,
+        'tag'      => $tag,
+        'all_tags' => get_all_tags($pdo),
+    ];
+
+    $gameId = isset($_POST['game_id']) ? (int) $_POST['game_id'] : 0;
+    if ($gameId > 0) {
+        $checkGame = $pdo->prepare('SELECT id FROM games WHERE id = :id');
+        $checkGame->execute([':id' => $gameId]);
+        if ($checkGame->fetch()) {
+            $attach = $pdo->prepare('INSERT IGNORE INTO game_tags (game_id, tag_id) VALUES (:gid, :tid)');
+            $attach->execute([':gid' => $gameId, ':tid' => (int) $tag['id']]);
+            $gameTags = get_game_tags($pdo, $gameId);
+            $payload['game_id'] = $gameId;
+            $payload['game_tags'] = $gameTags;
+            $payload['game_tags_html'] = render_game_tags_html($gameId, $gameTags);
+        }
+    }
+
+    json_response($payload);
+}
+
+if ($action === 'toggle_game_tag') {
+    ensure_tags_tables($pdo);
+
+    $gameId = isset($_POST['game_id']) ? (int) $_POST['game_id'] : 0;
+    $tagId = isset($_POST['tag_id']) ? (int) $_POST['tag_id'] : 0;
+    if ($gameId <= 0 || $tagId <= 0) {
+        json_response(['ok' => false, 'error' => 'Jeu ou tag invalide.'], 400);
+    }
+
+    $checkGame = $pdo->prepare('SELECT id FROM games WHERE id = :id');
+    $checkGame->execute([':id' => $gameId]);
+    if (!$checkGame->fetch()) {
+        json_response(['ok' => false, 'error' => 'Jeu introuvable.'], 404);
+    }
+
+    $checkTag = $pdo->prepare('SELECT id FROM tags WHERE id = :id');
+    $checkTag->execute([':id' => $tagId]);
+    if (!$checkTag->fetch()) {
+        json_response(['ok' => false, 'error' => 'Tag introuvable.'], 404);
+    }
+
+    $attach = !empty($_POST['attach']) && (string) $_POST['attach'] === '1';
+    if ($attach) {
+        $stmt = $pdo->prepare('INSERT IGNORE INTO game_tags (game_id, tag_id) VALUES (:gid, :tid)');
+        $stmt->execute([':gid' => $gameId, ':tid' => $tagId]);
+    } else {
+        $stmt = $pdo->prepare('DELETE FROM game_tags WHERE game_id = :gid AND tag_id = :tid');
+        $stmt->execute([':gid' => $gameId, ':tid' => $tagId]);
+    }
+
+    $gameTags = get_game_tags($pdo, $gameId);
+    json_response([
+        'ok'             => true,
+        'game_id'        => $gameId,
+        'tag_id'         => $tagId,
+        'attached'       => $attach,
+        'game_tags'      => $gameTags,
+        'game_tags_html' => render_game_tags_html($gameId, $gameTags),
+    ]);
+}
+
 if ($action === 'edit_game') {
     ensure_store_url_column($pdo);
+    ensure_tags_tables($pdo);
 
     $gameId = isset($_POST['game_id']) ? (int) $_POST['game_id'] : 0;
     if ($gameId <= 0) {
@@ -212,9 +316,19 @@ if ($action === 'edit_game') {
         ':id'          => $gameId,
     ]);
 
+    $submittedTagIds = isset($_POST['tag_ids']) && is_array($_POST['tag_ids']) ? $_POST['tag_ids'] : [];
+    $newTagsCsv = trim((string) ($_POST['new_tags'] ?? ''));
+    if ($newTagsCsv !== '') {
+        $createdTagIds = create_tags_from_csv($pdo, $newTagsCsv);
+        $submittedTagIds = array_merge($submittedTagIds, $createdTagIds);
+    }
+    sync_game_tags($pdo, $gameId, $submittedTagIds);
+    $updatedTags = get_game_tags($pdo, $gameId);
+
     json_response([
-        'ok'   => true,
-        'game' => [
+        'ok'       => true,
+        'all_tags' => get_all_tags($pdo),
+        'game'     => [
             'id'              => $gameId,
             'title'           => $title,
             'description'     => $description,
@@ -223,6 +337,8 @@ if ($action === 'edit_game') {
             'image_url'       => $newImageUrl,
             'store_url'       => $newStoreUrl,
             'store_label'     => $newStoreUrl ? game_link_label($newStoreUrl) : '',
+            'tags'            => $updatedTags,
+            'tags_html'       => render_game_tags_html($gameId, $updatedTags),
         ],
     ]);
 }

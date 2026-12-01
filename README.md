@@ -4,11 +4,12 @@ Application PHP + MySQL légère (thème clair / sombre) conçue pour l'héberge
 
 ## Fonctionnalités
 
-- **Sélection / création d'utilisateur** au démarrage, avec **photo de profil compressée automatiquement** (WebP/JPEG `160×160`) et possibilité de modifier ou supprimer sa photo.
+- **Sélection / création d'utilisateur** au démarrage, avec **photo de profil compressée automatiquement** (WebP/JPEG `160×160`) et possibilité de modifier son pseudo ou sa photo.
 - **Disposition 3 colonnes** pour chaque jeu :
-  - **À gauche** : qui dans le groupe a voté (_Intéressés_, _Pas intéressés_, _Possèdent le jeu_).
-  - **Au centre** : image, titre, prix, description, boutons modifier / supprimer.
+  - **À gauche** : qui dans le groupe a voté (_Intéressés_, _Pas intéressés_, _Possèdent / Famille_).
+  - **Au centre** : image, titre, prix, description, tags (ajoutables/créables librement), lien Steam et boutons modifier / supprimer.
   - **À droite** : vote en direct (**Intéressé**, **Pas intéressé**, **J'ai le jeu**, **Famille Steam**).
+- **Page Classement & filtres** (`classement.php`) : tri et filtrage selon les intérêts, la possession / famille Steam, les tags et les joueurs présents.
 - **28 jeux pré-remplis** dans `database.sql` (avec bannières Steam, descriptions en français et prix en euros).
 - **Ajout de nouveaux jeux** en bas de la liste avec upload d'image compressée (`800×450`) ou URL.
 

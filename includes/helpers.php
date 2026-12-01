@@ -145,6 +145,38 @@ function ensure_store_url_column(PDO $pdo): void
 }
 
 /**
+ * Crée automatiquement les tables tags et game_tags si la base existante ne les possède pas encore.
+ */
+function ensure_tags_tables(PDO $pdo): void
+{
+    if (!empty($_SESSION['schema_tags_ok'])) {
+        return;
+    }
+
+    $pdo->exec(
+        'CREATE TABLE IF NOT EXISTS `tags` (
+            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `name` VARCHAR(40) NOT NULL,
+            `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uq_tags_name` (`name`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+    );
+
+    $pdo->exec(
+        'CREATE TABLE IF NOT EXISTS `game_tags` (
+            `game_id` INT UNSIGNED NOT NULL,
+            `tag_id` INT UNSIGNED NOT NULL,
+            PRIMARY KEY (`game_id`, `tag_id`),
+            CONSTRAINT `fk_game_tags_game` FOREIGN KEY (`game_id`) REFERENCES `games` (`id`) ON DELETE CASCADE,
+            CONSTRAINT `fk_game_tags_tag` FOREIGN KEY (`tag_id`) REFERENCES `tags` (`id`) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+    );
+
+    $_SESSION['schema_tags_ok'] = true;
+}
+
+/**
  * Retourne 1 à 2 initiales majuscules à partir d'un pseudo.
  */
 function avatar_initials(string $pseudo): string
@@ -508,5 +540,214 @@ function render_voters_html(array $votersData): string
         $html .= '</div>';
     }
 
+    return $html;
+}
+
+/**
+ * Normalise le nom d'un tag (espaces nettoyés, max 40 caractères).
+ */
+function normalize_tag_name(string $raw): string
+{
+    $clean = preg_replace('/\s+/u', ' ', trim($raw));
+    if ($clean === null) {
+        $clean = trim($raw);
+    }
+    if (function_exists('mb_substr')) {
+        return mb_substr($clean, 0, 40, 'UTF-8');
+    }
+    return substr($clean, 0, 40);
+}
+
+/**
+ * Retourne tous les tags existants triés par nom.
+ *
+ * @return array<int, array{id:int, name:string}>
+ */
+function get_all_tags(PDO $pdo): array
+{
+    $rows = $pdo->query('SELECT id, name FROM tags ORDER BY name ASC')->fetchAll();
+    $result = [];
+    foreach ($rows as $row) {
+        $result[] = [
+            'id'   => (int) $row['id'],
+            'name' => (string) $row['name'],
+        ];
+    }
+    return $result;
+}
+
+/**
+ * Récupère les tags de tous les jeux indexés par game_id.
+ *
+ * @return array<int, array<int, array{id:int, name:string}>>
+ */
+function get_all_game_tags(PDO $pdo): array
+{
+    $sql = 'SELECT gt.game_id, t.id, t.name
+            FROM game_tags gt
+            INNER JOIN tags t ON t.id = gt.tag_id
+            ORDER BY t.name ASC';
+    $rows = $pdo->query($sql)->fetchAll();
+    $map = [];
+    foreach ($rows as $row) {
+        $gid = (int) $row['game_id'];
+        if (!isset($map[$gid])) {
+            $map[$gid] = [];
+        }
+        $map[$gid][] = [
+            'id'   => (int) $row['id'],
+            'name' => (string) $row['name'],
+        ];
+    }
+    return $map;
+}
+
+/**
+ * Récupère les tags associés à un jeu donné.
+ *
+ * @return array<int, array{id:int, name:string}>
+ */
+function get_game_tags(PDO $pdo, int $gameId): array
+{
+    $stmt = $pdo->prepare(
+        'SELECT t.id, t.name
+         FROM game_tags gt
+         INNER JOIN tags t ON t.id = gt.tag_id
+         WHERE gt.game_id = :gid
+         ORDER BY t.name ASC'
+    );
+    $stmt->execute([':gid' => $gameId]);
+    $result = [];
+    foreach ($stmt->fetchAll() as $row) {
+        $result[] = [
+            'id'   => (int) $row['id'],
+            'name' => (string) $row['name'],
+        ];
+    }
+    return $result;
+}
+
+/**
+ * Trouve un tag existant (insensible à la casse) ou le crée s'il n'existe pas encore.
+ *
+ * @return array{ok:bool, tag?:array{id:int,name:string}, error?:string}
+ */
+function find_or_create_tag(PDO $pdo, string $rawName): array
+{
+    $name = normalize_tag_name($rawName);
+    $len = function_exists('mb_strlen') ? mb_strlen($name, 'UTF-8') : strlen($name);
+    if ($len < 1 || $len > 40) {
+        return ['ok' => false, 'error' => 'Le tag doit contenir entre 1 et 40 caractères.'];
+    }
+
+    $find = $pdo->prepare('SELECT id, name FROM tags WHERE LOWER(name) = LOWER(:name) LIMIT 1');
+    $find->execute([':name' => $name]);
+    $existing = $find->fetch();
+    if ($existing) {
+        return [
+            'ok'  => true,
+            'tag' => ['id' => (int) $existing['id'], 'name' => (string) $existing['name']],
+        ];
+    }
+
+    try {
+        $ins = $pdo->prepare('INSERT INTO tags (name) VALUES (:name)');
+        $ins->execute([':name' => $name]);
+        return [
+            'ok'  => true,
+            'tag' => ['id' => (int) $pdo->lastInsertId(), 'name' => $name],
+        ];
+    } catch (PDOException $e) {
+        $find->execute([':name' => $name]);
+        $retry = $find->fetch();
+        if ($retry) {
+            return [
+                'ok'  => true,
+                'tag' => ['id' => (int) $retry['id'], 'name' => (string) $retry['name']],
+            ];
+        }
+        return ['ok' => false, 'error' => 'Impossible de créer ce tag.'];
+    }
+}
+
+/**
+ * Remplace les tags associés à un jeu par la liste d'IDs fournie.
+ *
+ * @param array<int, int|string> $tagIds
+ */
+function sync_game_tags(PDO $pdo, int $gameId, array $tagIds): void
+{
+    $cleanIds = [];
+    foreach ($tagIds as $id) {
+        $intId = (int) $id;
+        if ($intId > 0) {
+            $cleanIds[$intId] = $intId;
+        }
+    }
+
+    $del = $pdo->prepare('DELETE FROM game_tags WHERE game_id = :gid');
+    $del->execute([':gid' => $gameId]);
+
+    if (empty($cleanIds)) {
+        return;
+    }
+
+    $placeholders = implode(',', array_fill(0, count($cleanIds), '?'));
+    $validStmt = $pdo->prepare("SELECT id FROM tags WHERE id IN ($placeholders)");
+    $validStmt->execute(array_values($cleanIds));
+    $validIds = $validStmt->fetchAll(PDO::FETCH_COLUMN);
+
+    if (empty($validIds)) {
+        return;
+    }
+
+    $ins = $pdo->prepare('INSERT IGNORE INTO game_tags (game_id, tag_id) VALUES (:gid, :tid)');
+    foreach ($validIds as $tid) {
+        $ins->execute([':gid' => $gameId, ':tid' => (int) $tid]);
+    }
+}
+
+/**
+ * Analyse une liste de nouveaux tags séparés par des virgules et les crée si besoin.
+ *
+ * @return array<int, int> IDs des tags créés/trouvés
+ */
+function create_tags_from_csv(PDO $pdo, string $csv): array
+{
+    $ids = [];
+    $parts = explode(',', $csv);
+    foreach ($parts as $part) {
+        $trimmed = trim($part);
+        if ($trimmed === '') {
+            continue;
+        }
+        $res = find_or_create_tag($pdo, $trimmed);
+        if ($res['ok'] && !empty($res['tag']['id'])) {
+            $ids[] = (int) $res['tag']['id'];
+        }
+    }
+    return $ids;
+}
+
+/**
+ * Génère le HTML des tags d'une carte jeu + bouton rapide "+ Tag".
+ *
+ * @param array<int, array{id:int, name:string}> $tags
+ */
+function render_game_tags_html(int $gameId, array $tags): string
+{
+    $ids = [];
+    $html = '';
+
+    foreach ($tags as $t) {
+        $tid = (int) $t['id'];
+        $ids[] = $tid;
+        $html .= '<span class="tag-pill">';
+        $html .= '<span class="tag-name">' . e($t['name']) . '</span>';
+        $html .= '<button type="button" class="tag-remove js-remove-game-tag" data-game-id="' . $gameId . '" data-tag-id="' . $tid . '" title="Retirer ce tag" aria-label="Retirer le tag ' . e($t['name']) . '">×</button>';
+        $html .= '</span>';
+    }
+
+    $html .= '<button type="button" class="tag-add-btn js-open-tag-modal" data-game-id="' . $gameId . '" data-tag-ids="' . e(implode(',', $ids)) . '">+ Tag</button>';
     return $html;
 }

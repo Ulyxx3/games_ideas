@@ -271,18 +271,25 @@
     });
 
     // -------------------------------------------------------------------------
-    // Modal : Modifier / supprimer ma photo de profil
+    // Modal : Mon profil (modifier pseudo et photo de profil)
     // -------------------------------------------------------------------------
-    var avatarModal = document.getElementById('avatarModal');
-    var openAvatarModal = document.getElementById('openAvatarModal');
+    var profileModal = document.getElementById('profileModal');
+    var openProfileModal = document.getElementById('openProfileModal');
+    var pseudoForm = document.getElementById('pseudoForm');
+    var profilePseudoInput = document.getElementById('profilePseudoInput');
+    var pseudoFeedback = document.getElementById('pseudoFeedback');
     var avatarForm = document.getElementById('avatarForm');
     var modalAvatarInput = document.getElementById('modalAvatarInput');
     var modalAvatarPreview = document.getElementById('modalAvatarPreview');
     var avatarFeedback = document.getElementById('avatarFeedback');
     var removeAvatarBtn = document.getElementById('removeAvatarBtn');
 
-    if (openAvatarModal && avatarModal) {
-        openAvatarModal.addEventListener('click', function () {
+    if (openProfileModal && profileModal) {
+        openProfileModal.addEventListener('click', function () {
+            if (pseudoFeedback) {
+                pseudoFeedback.textContent = '';
+                pseudoFeedback.className = 'modal-feedback';
+            }
             if (avatarFeedback) {
                 avatarFeedback.textContent = '';
                 avatarFeedback.className = 'modal-feedback';
@@ -290,7 +297,42 @@
             if (modalAvatarInput) {
                 modalAvatarInput.value = '';
             }
-            avatarModal.showModal();
+            profileModal.showModal();
+        });
+    }
+
+    if (pseudoForm && profilePseudoInput) {
+        pseudoForm.addEventListener('submit', function (ev) {
+            ev.preventDefault();
+            var fd = new FormData();
+            fd.append('action', 'update_pseudo');
+            fd.append('pseudo', profilePseudoInput.value.trim());
+
+            postApi(fd).then(function (data) {
+                if (!data.ok) {
+                    throw new Error(data.error || 'Impossible de modifier le pseudo.');
+                }
+                var topName = document.getElementById('currentUserName');
+                if (topName) {
+                    topName.textContent = data.pseudo;
+                }
+                var topAvatar = document.getElementById('currentUserAvatar');
+                if (topAvatar && data.avatar_html) {
+                    topAvatar.innerHTML = data.avatar_html;
+                }
+                if (pseudoFeedback) {
+                    pseudoFeedback.className = 'modal-feedback is-success';
+                    pseudoFeedback.textContent = 'Pseudo mis à jour !';
+                }
+                setTimeout(function () {
+                    window.location.reload();
+                }, 350);
+            }).catch(function (err) {
+                if (pseudoFeedback) {
+                    pseudoFeedback.className = 'modal-feedback is-error';
+                    pseudoFeedback.textContent = err.message;
+                }
+            });
         });
     }
 
@@ -373,6 +415,183 @@
     }
 
     // -------------------------------------------------------------------------
+    // Tags sur les jeux (ajout rapide, création de tag manquant, suppression)
+    // -------------------------------------------------------------------------
+    var allTags = Array.isArray(window.__ALL_TAGS__) ? window.__ALL_TAGS__ : [];
+    var gameTagsModal = document.getElementById('gameTagsModal');
+    var gameTagsModalTitle = document.getElementById('gameTagsModalTitle');
+    var gameTagsModalList = document.getElementById('gameTagsModalList');
+    var quickCreateTagForm = document.getElementById('quickCreateTagForm');
+    var tagModalGameId = document.getElementById('tagModalGameId');
+    var quickTagNameInput = document.getElementById('quickTagNameInput');
+    var tagModalFeedback = document.getElementById('tagModalFeedback');
+    var addGameTagsList = document.getElementById('addGameTagsList');
+    var editGameTagsList = document.getElementById('editGameTagsList');
+
+    function parseTagIds(str) {
+        if (!str) {
+            return [];
+        }
+        return String(str).split(',').map(function (s) {
+            return Number(s.trim());
+        }).filter(function (n) {
+            return n > 0;
+        });
+    }
+
+    function renderTagCheckboxes(containerEl, selectedIds) {
+        if (!containerEl) {
+            return;
+        }
+        var selectedSet = {};
+        selectedIds.forEach(function (id) {
+            selectedSet[id] = true;
+        });
+
+        containerEl.innerHTML = '';
+        if (allTags.length === 0) {
+            var empty = document.createElement('span');
+            empty.className = 'muted';
+            empty.textContent = 'Aucun tag pour l\'instant — crée-en ci-dessous.';
+            containerEl.appendChild(empty);
+            return;
+        }
+
+        allTags.forEach(function (t) {
+            var lbl = document.createElement('label');
+            lbl.className = 'tag-check';
+            var cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.name = 'tag_ids[]';
+            cb.value = String(t.id);
+            cb.checked = !!selectedSet[t.id];
+            var sp = document.createElement('span');
+            sp.textContent = t.name;
+            lbl.appendChild(cb);
+            lbl.appendChild(sp);
+            containerEl.appendChild(lbl);
+        });
+    }
+
+    function refreshAddGameTagsList() {
+        if (!addGameTagsList) {
+            return;
+        }
+        var checked = [];
+        addGameTagsList.querySelectorAll('input[type="checkbox"]:checked').forEach(function (cb) {
+            checked.push(Number(cb.value));
+        });
+        renderTagCheckboxes(addGameTagsList, checked);
+    }
+
+    function updateGameTagsDOM(gameId, tagsHtml, tagIds) {
+        var row = document.getElementById('game-' + gameId);
+        if (!row) {
+            return;
+        }
+        var tagsWrap = row.querySelector('[data-game-tags="' + gameId + '"]');
+        if (tagsWrap && typeof tagsHtml === 'string') {
+            tagsWrap.innerHTML = tagsHtml;
+        }
+        var editBtn = row.querySelector('.js-edit-game');
+        if (editBtn && Array.isArray(tagIds)) {
+            editBtn.dataset.tagIds = tagIds.join(',');
+        }
+    }
+
+    function renderTagModalPills(gameId, activeTagIds) {
+        if (!gameTagsModalList) {
+            return;
+        }
+        var activeSet = {};
+        activeTagIds.forEach(function (id) {
+            activeSet[id] = true;
+        });
+
+        gameTagsModalList.innerHTML = '';
+        if (allTags.length === 0) {
+            var empty = document.createElement('span');
+            empty.className = 'muted';
+            empty.textContent = 'Aucun tag existant. Crée le premier juste en dessous !';
+            gameTagsModalList.appendChild(empty);
+            return;
+        }
+
+        allTags.forEach(function (t) {
+            var isOn = !!activeSet[t.id];
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'tag-toggle-pill' + (isOn ? ' is-active' : '');
+            btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+            btn.textContent = (isOn ? '✓ ' : '+ ') + t.name;
+            btn.addEventListener('click', function () {
+                var fd = new FormData();
+                fd.append('action', 'toggle_game_tag');
+                fd.append('game_id', String(gameId));
+                fd.append('tag_id', String(t.id));
+                fd.append('attach', isOn ? '0' : '1');
+                postApi(fd).then(function (data) {
+                    if (!data.ok) {
+                        throw new Error(data.error || 'Erreur lors de la mise à jour du tag.');
+                    }
+                    var newIds = (data.game_tags || []).map(function (gt) { return Number(gt.id); });
+                    updateGameTagsDOM(gameId, data.game_tags_html, newIds);
+                    renderTagModalPills(gameId, newIds);
+                }).catch(function (err) {
+                    if (tagModalFeedback) {
+                        tagModalFeedback.className = 'modal-feedback is-error';
+                        tagModalFeedback.textContent = err.message;
+                    }
+                });
+            });
+            gameTagsModalList.appendChild(btn);
+        });
+    }
+
+    if (quickCreateTagForm) {
+        quickCreateTagForm.addEventListener('submit', function (ev) {
+            ev.preventDefault();
+            var gid = Number(tagModalGameId ? tagModalGameId.value : 0);
+            var tagName = quickTagNameInput ? quickTagNameInput.value.trim() : '';
+            if (!tagName) {
+                return;
+            }
+            var fd = new FormData();
+            fd.append('action', 'create_tag');
+            fd.append('name', tagName);
+            if (gid > 0) {
+                fd.append('game_id', String(gid));
+            }
+            postApi(fd).then(function (data) {
+                if (!data.ok) {
+                    throw new Error(data.error || 'Impossible de créer ce tag.');
+                }
+                if (Array.isArray(data.all_tags)) {
+                    allTags = data.all_tags;
+                    refreshAddGameTagsList();
+                }
+                if (gid > 0 && Array.isArray(data.game_tags)) {
+                    var newIds = data.game_tags.map(function (gt) { return Number(gt.id); });
+                    updateGameTagsDOM(gid, data.game_tags_html, newIds);
+                    renderTagModalPills(gid, newIds);
+                }
+                if (quickTagNameInput) {
+                    quickTagNameInput.value = '';
+                }
+                if (tagModalFeedback) {
+                    tagModalFeedback.className = 'modal-feedback is-success';
+                    tagModalFeedback.textContent = 'Tag « ' + data.tag.name + ' » ajouté !';
+                }
+            }).catch(function (err) {
+                if (tagModalFeedback) {
+                    tagModalFeedback.className = 'modal-feedback is-error';
+                    tagModalFeedback.textContent = err.message;
+                }
+            });
+        });
+    }
+
+    // -------------------------------------------------------------------------
     // Modal : Modifier ou supprimer un jeu
     // -------------------------------------------------------------------------
     var editGameModal = document.getElementById('editGameModal');
@@ -380,6 +599,50 @@
     var editGameFeedback = document.getElementById('editGameFeedback');
 
     document.addEventListener('click', function (ev) {
+        var removeTagBtn = ev.target.closest('.js-remove-game-tag');
+        if (removeTagBtn) {
+            var rgid = Number(removeTagBtn.dataset.gameId);
+            var rtid = Number(removeTagBtn.dataset.tagId);
+            var rfd = new FormData();
+            rfd.append('action', 'toggle_game_tag');
+            rfd.append('game_id', String(rgid));
+            rfd.append('tag_id', String(rtid));
+            rfd.append('attach', '0');
+            postApi(rfd).then(function (data) {
+                if (!data.ok) {
+                    throw new Error(data.error || 'Suppression du tag impossible.');
+                }
+                var newIds = (data.game_tags || []).map(function (gt) { return Number(gt.id); });
+                updateGameTagsDOM(rgid, data.game_tags_html, newIds);
+            }).catch(function (err) {
+                window.alert(err.message);
+            });
+            return;
+        }
+
+        var openTagBtn = ev.target.closest('.js-open-tag-modal');
+        if (openTagBtn && gameTagsModal) {
+            var tgid = Number(openTagBtn.dataset.gameId);
+            var row = document.getElementById('game-' + tgid);
+            var titleNode = row ? row.querySelector('.game-title') : null;
+            if (tagModalGameId) {
+                tagModalGameId.value = String(tgid);
+            }
+            if (gameTagsModalTitle) {
+                gameTagsModalTitle.textContent = 'Tags — ' + (titleNode ? titleNode.textContent : 'Jeu');
+            }
+            if (quickTagNameInput) {
+                quickTagNameInput.value = '';
+            }
+            if (tagModalFeedback) {
+                tagModalFeedback.textContent = '';
+                tagModalFeedback.className = 'modal-feedback';
+            }
+            renderTagModalPills(tgid, parseTagIds(openTagBtn.dataset.tagIds));
+            gameTagsModal.showModal();
+            return;
+        }
+
         var editBtn = ev.target.closest('.js-edit-game');
         if (editBtn && editGameModal) {
             document.getElementById('editGameId').value = editBtn.dataset.gameId || '';
@@ -390,6 +653,11 @@
             var storeUrlField = document.getElementById('editGameStoreUrl');
             if (storeUrlField) {
                 storeUrlField.value = editBtn.dataset.storeUrl || '';
+            }
+            renderTagCheckboxes(editGameTagsList, parseTagIds(editBtn.dataset.tagIds));
+            var newTagsField = document.getElementById('editGameNewTags');
+            if (newTagsField) {
+                newTagsField.value = '';
             }
             var fileField = document.getElementById('editGameFile');
             if (fileField) {
@@ -441,6 +709,10 @@
             postApi(fd).then(function (data) {
                 if (!data.ok) {
                     throw new Error(data.error || 'Modification impossible.');
+                }
+                if (Array.isArray(data.all_tags)) {
+                    allTags = data.all_tags;
+                    refreshAddGameTagsList();
                 }
                 var g = data.game;
                 var row = document.getElementById('game-' + g.id);
@@ -505,6 +777,10 @@
                         editBtn.dataset.price = g.price;
                         editBtn.dataset.imageUrl = g.image_url || '';
                         editBtn.dataset.storeUrl = g.store_url || '';
+                    }
+                    if (Array.isArray(g.tags)) {
+                        var tagIds = g.tags.map(function (t) { return Number(t.id); });
+                        updateGameTagsDOM(g.id, g.tags_html, tagIds);
                     }
                     if (delBtn) {
                         delBtn.dataset.title = g.title;

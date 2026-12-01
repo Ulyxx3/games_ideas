@@ -113,6 +113,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             redirect_self();
         }
         ensure_store_url_column($pdo);
+        ensure_tags_tables($pdo);
 
         $title = trim((string) ($_POST['title'] ?? ''));
         $description = trim((string) ($_POST['description'] ?? ''));
@@ -176,6 +177,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ]);
 
         $newGameId = (int) $pdo->lastInsertId();
+        $submittedTagIds = isset($_POST['tag_ids']) && is_array($_POST['tag_ids']) ? $_POST['tag_ids'] : [];
+        $newTagsCsv = trim((string) ($_POST['new_tags'] ?? ''));
+        if ($newTagsCsv !== '') {
+            $submittedTagIds = array_merge($submittedTagIds, create_tags_from_csv($pdo, $newTagsCsv));
+        }
+        if (!empty($submittedTagIds)) {
+            sync_game_tags($pdo, $newGameId, $submittedTagIds);
+        }
+
         set_flash('success', 'Jeu « ' . $title . ' » ajouté à la liste !');
         redirect_self('#game-' . $newGameId);
     }
@@ -190,6 +200,8 @@ $users = [];
 $games = [];
 $allVotes = [];
 $myVotes = [];
+$allTags = [];
+$gameTagsMap = [];
 
 if ($siteUnlocked) {
     $users = $pdo->query('SELECT id, pseudo, avatar FROM users ORDER BY pseudo ASC')->fetchAll();
@@ -209,8 +221,11 @@ if ($siteUnlocked) {
 
     if ($currentUser !== null) {
         ensure_store_url_column($pdo);
+        ensure_tags_tables($pdo);
         $games = $pdo->query('SELECT id, title, description, price, image_url, store_url FROM games ORDER BY id ASC')->fetchAll();
         $allVotes = get_all_votes_grouped($pdo);
+        $allTags = get_all_tags($pdo);
+        $gameTagsMap = get_all_game_tags($pdo);
 
         $stmtMy = $pdo->prepare('SELECT game_id, interested, owned FROM votes WHERE user_id = :uid');
         $stmtMy->execute([':uid' => (int) $currentUser['id']]);
@@ -367,15 +382,20 @@ if ($siteUnlocked) {
                 <span class="games-count"><?= count($games) ?> jeu<?= count($games) > 1 ? 'x' : '' ?></span>
             </div>
 
+            <nav class="topbar-nav" aria-label="Navigation principale">
+                <a href="index.php" class="nav-link is-active">Liste &amp; votes</a>
+                <a href="classement.php" class="nav-link">Classement &amp; filtres</a>
+            </nav>
+
             <div class="topbar-actions">
                 <div class="current-user-pill">
                     <span id="currentUserAvatar">
                         <?= render_avatar_html($currentUser['avatar'], $currentUser['pseudo'], 'avatar-sm') ?>
                     </span>
-                    <span class="current-user-name"><?= e($currentUser['pseudo']) ?></span>
+                    <span class="current-user-name" id="currentUserName"><?= e($currentUser['pseudo']) ?></span>
                 </div>
 
-                <button type="button" class="btn btn-ghost" id="openAvatarModal">Ma photo</button>
+                <button type="button" class="btn btn-ghost" id="openProfileModal">Mon profil</button>
 
                 <form method="post" class="inline-form">
                     <input type="hidden" name="csrf_token" value="<?= e($csrf) ?>">
@@ -412,6 +432,8 @@ if ($siteUnlocked) {
                 $myInterested = $my['interested'];
                 $myOwned = $my['owned'];
                 $imgSrc = is_safe_image_src($game['image_url']) ? $game['image_url'] : '';
+                $gameTags = $gameTagsMap[$gid] ?? [];
+                $gameTagIdsStr = implode(',', array_map(function ($t) { return (int) $t['id']; }, $gameTags));
             ?>
                 <article class="game-row" id="game-<?= $gid ?>" data-game-id="<?= $gid ?>">
                     <!-- Gauche : Qui dans le groupe a déjà voté -->
@@ -448,6 +470,7 @@ if ($siteUnlocked) {
                                         data-price="<?= e(number_format((float) $game['price'], 2, '.', '')) ?>"
                                         data-image-url="<?= e((string) ($game['image_url'] ?? '')) ?>"
                                         data-store-url="<?= e((string) ($game['store_url'] ?? '')) ?>"
+                                        data-tag-ids="<?= e($gameTagIdsStr) ?>"
                                     >✏️</button>
                                     <button
                                         type="button"
@@ -460,6 +483,9 @@ if ($siteUnlocked) {
                                 </div>
                             </div>
                             <p class="game-desc"><?= nl2br(e($game['description'])) ?></p>
+                            <div class="game-tags" data-game-tags="<?= $gid ?>">
+                                <?= render_game_tags_html($gid, $gameTags) ?>
+                            </div>
                             <div class="game-links">
                                 <?php if (is_safe_external_url($game['store_url'] ?? null)): ?>
                                     <a class="game-store-link" href="<?= e($game['store_url']) ?>" target="_blank" rel="noopener noreferrer"><?= e(game_link_label($game['store_url'])) ?></a>
@@ -540,6 +566,27 @@ if ($siteUnlocked) {
                     <input type="url" name="store_url" placeholder="https://store.steampowered.com/app/...">
                 </label>
 
+                <div class="field">
+                    <span>Tags existants</span>
+                    <div class="tag-selector" id="addGameTagsList">
+                        <?php if (!empty($allTags)): ?>
+                            <?php foreach ($allTags as $tag): ?>
+                                <label class="tag-check">
+                                    <input type="checkbox" name="tag_ids[]" value="<?= (int) $tag['id'] ?>">
+                                    <span><?= e($tag['name']) ?></span>
+                                </label>
+                            <?php endforeach; ?>
+                        <?php else: ?>
+                            <span class="muted">Aucun tag pour l'instant — crée les premiers ci-dessous.</span>
+                        <?php endif; ?>
+                    </div>
+                </div>
+
+                <label class="field">
+                    <span>Nouveaux tags à créer (séparés par des virgules — optionnel)</span>
+                    <input type="text" name="new_tags" placeholder="Ex : Coop, Horreur, Party Game">
+                </label>
+
                 <div class="form-grid-2">
                     <label class="field">
                         <span>Uploader une image (compressée)</span>
@@ -561,13 +608,26 @@ if ($siteUnlocked) {
         </section>
     </main>
 
-    <!-- Modal : Modifier / supprimer ma photo de profil -->
-    <dialog class="modal" id="avatarModal">
+    <!-- Modal : Mon profil (modifier pseudo et photo de profil) -->
+    <dialog class="modal" id="profileModal">
         <div class="modal-box">
             <div class="modal-header">
-                <h3>Ma photo de profil</h3>
-                <button type="button" class="btn-icon" data-close-modal="avatarModal" aria-label="Fermer">✕</button>
+                <h3>Mon profil</h3>
+                <button type="button" class="btn-icon" data-close-modal="profileModal" aria-label="Fermer">✕</button>
             </div>
+
+            <form id="pseudoForm" class="stack-form">
+                <label class="field">
+                    <span>Pseudo</span>
+                    <div class="inline-input-row">
+                        <input type="text" name="pseudo" id="profilePseudoInput" maxlength="60" minlength="2" value="<?= e($currentUser['pseudo']) ?>" required>
+                        <button type="submit" class="btn btn-primary">Renommer</button>
+                    </div>
+                </label>
+                <div class="modal-feedback" id="pseudoFeedback"></div>
+            </form>
+
+            <hr class="modal-divider">
 
             <form id="avatarForm" class="stack-form" enctype="multipart/form-data">
                 <div class="modal-avatar-preview" id="modalAvatarPreview">
@@ -583,9 +643,42 @@ if ($siteUnlocked) {
 
                 <div class="modal-actions">
                     <button type="button" class="btn btn-danger-outline" id="removeAvatarBtn">Supprimer la photo</button>
-                    <button type="submit" class="btn btn-primary">Enregistrer</button>
+                    <button type="submit" class="btn btn-primary">Enregistrer la photo</button>
                 </div>
             </form>
+        </div>
+    </dialog>
+
+    <!-- Modal : Gérer les tags d'un jeu -->
+    <dialog class="modal" id="gameTagsModal">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h3 id="gameTagsModalTitle">Tags du jeu</h3>
+                <button type="button" class="btn-icon" data-close-modal="gameTagsModal" aria-label="Fermer">✕</button>
+            </div>
+
+            <div class="stack-form">
+                <div class="field">
+                    <span>Cliquer sur un tag pour l'ajouter ou le retirer</span>
+                    <div class="tag-selector" id="gameTagsModalList"></div>
+                </div>
+
+                <form id="quickCreateTagForm" class="stack-form">
+                    <input type="hidden" id="tagModalGameId" value="">
+                    <label class="field">
+                        <span>Tag manquant ? Créer et ajouter à ce jeu</span>
+                        <div class="inline-input-row">
+                            <input type="text" id="quickTagNameInput" maxlength="40" placeholder="Ex : Coop, Horreur..." required>
+                            <button type="submit" class="btn btn-primary">Ajouter</button>
+                        </div>
+                    </label>
+                    <div class="modal-feedback" id="tagModalFeedback"></div>
+                </form>
+
+                <div class="modal-actions">
+                    <button type="button" class="btn btn-ghost" data-close-modal="gameTagsModal">Fermer</button>
+                </div>
+            </div>
         </div>
     </dialog>
 
@@ -622,6 +715,16 @@ if ($siteUnlocked) {
                     <input type="url" name="store_url" id="editGameStoreUrl" placeholder="https://store.steampowered.com/app/...">
                 </label>
 
+                <div class="field">
+                    <span>Tags</span>
+                    <div class="tag-selector" id="editGameTagsList"></div>
+                </div>
+
+                <label class="field">
+                    <span>Ajouter des tags manquants (séparés par des virgules — optionnel)</span>
+                    <input type="text" name="new_tags" id="editGameNewTags" placeholder="Ex : Survie, Multi">
+                </label>
+
                 <label class="field">
                     <span>URL de l'image</span>
                     <input type="text" name="image_url" id="editGameImageUrl" placeholder="https://... ou vide pour retirer">
@@ -641,6 +744,9 @@ if ($siteUnlocked) {
             </form>
         </div>
     </dialog>
+    <script>
+        window.__ALL_TAGS__ = <?= json_encode($allTags, JSON_UNESCAPED_UNICODE) ?>;
+    </script>
 <?php endif; ?>
 
 <script src="assets/app.js"></script>
