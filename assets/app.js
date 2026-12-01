@@ -61,6 +61,35 @@
 
     document.querySelectorAll('.game-cover-img').forEach(attachImageFallback);
 
+    function replaceBrokenAvatar(img) {
+        var parent = img.parentElement;
+        if (!parent) {
+            return;
+        }
+        var span = document.createElement('span');
+        span.className = (img.className ? img.className + ' ' : 'avatar ') + 'avatar-fallback';
+        span.style.background = img.dataset.bg || '#4f46e5';
+        span.setAttribute('aria-hidden', 'true');
+        span.textContent = img.dataset.initials || '?';
+        parent.replaceChild(span, img);
+    }
+
+    function attachAvatarFallback(img) {
+        if (!img || img.tagName !== 'IMG' || img.dataset.avatarFallbackBound) {
+            return;
+        }
+        img.dataset.avatarFallbackBound = '1';
+        if (img.complete && img.naturalWidth === 0) {
+            replaceBrokenAvatar(img);
+            return;
+        }
+        img.addEventListener('error', function () {
+            replaceBrokenAvatar(img);
+        });
+    }
+
+    document.querySelectorAll('img.avatar').forEach(attachAvatarFallback);
+
     // -------------------------------------------------------------------------
     // Aperçus d'images avant upload
     // -------------------------------------------------------------------------
@@ -120,7 +149,7 @@
     }
 
     // -------------------------------------------------------------------------
-    // Votes en direct (Intéressé / Pas intéressé / J'ai le jeu)
+    // Votes en direct (Intéressé / Pas intéressé / J'ai le jeu / Famille Steam)
     // -------------------------------------------------------------------------
     function updateVoteUI(controlsEl, interested, owned) {
         controlsEl.dataset.interested = interested === null ? '' : String(interested);
@@ -128,7 +157,8 @@
 
         var btnYes = controlsEl.querySelector('[data-vote-interest="1"]');
         var btnNo = controlsEl.querySelector('[data-vote-interest="0"]');
-        var btnOwned = controlsEl.querySelector('[data-vote-owned]');
+        var btnOwned = controlsEl.querySelector('[data-vote-owned="1"]');
+        var btnFamily = controlsEl.querySelector('[data-vote-owned="2"]');
 
         if (btnYes) {
             var yesActive = interested === 1;
@@ -145,6 +175,12 @@
             btnOwned.classList.toggle('is-active', ownedActive);
             btnOwned.setAttribute('aria-pressed', ownedActive ? 'true' : 'false');
             btnOwned.textContent = ownedActive ? '✅ J\'ai le jeu' : '⬜ J\'ai le jeu';
+        }
+        if (btnFamily) {
+            var familyActive = owned === 2;
+            btnFamily.classList.toggle('is-active', familyActive);
+            btnFamily.setAttribute('aria-pressed', familyActive ? 'true' : 'false');
+            btnFamily.textContent = familyActive ? '✅ Famille Steam' : '⬜ Famille Steam';
         }
     }
 
@@ -172,6 +208,7 @@
             var votersPanel = document.querySelector('[data-voters-panel="' + gameId + '"] .voters-content');
             if (votersPanel) {
                 votersPanel.innerHTML = data.voters_html;
+                votersPanel.querySelectorAll('img.avatar').forEach(attachAvatarFallback);
             }
             if (statusEl) {
                 statusEl.textContent = 'Enregistré';
@@ -211,10 +248,11 @@
             if (!controlsOwned) {
                 return;
             }
+            var clickedOwned = Number(ownedBtn.dataset.voteOwned);
             var rawInt = controlsOwned.dataset.interested;
             var curInt = rawInt === '' ? null : Number(rawInt);
             var curOwned = Number(controlsOwned.dataset.owned || 0);
-            var nextOwned = curOwned === 1 ? 0 : 1;
+            var nextOwned = curOwned === clickedOwned ? 0 : clickedOwned;
             sendVote(controlsOwned, curInt, nextOwned);
         }
     });
@@ -349,6 +387,10 @@
             document.getElementById('editGamePrice').value = editBtn.dataset.price || '0.00';
             document.getElementById('editGameDesc').value = editBtn.dataset.description || '';
             document.getElementById('editGameImageUrl').value = editBtn.dataset.imageUrl || '';
+            var storeUrlField = document.getElementById('editGameStoreUrl');
+            if (storeUrlField) {
+                storeUrlField.value = editBtn.dataset.storeUrl || '';
+            }
             var fileField = document.getElementById('editGameFile');
             if (fileField) {
                 fileField.value = '';
@@ -406,6 +448,7 @@
                     var titleEl = row.querySelector('.game-title');
                     var descEl = row.querySelector('.game-desc');
                     var priceEl = row.querySelector('.price-pill');
+                    var linksEl = row.querySelector('.game-links');
                     var coverEl = row.querySelector('.game-cover');
                     var editBtn = row.querySelector('.js-edit-game');
                     var delBtn = row.querySelector('.js-delete-game');
@@ -444,11 +487,24 @@
                             coverEl.appendChild(ph);
                         }
                     }
+                    if (linksEl) {
+                        linksEl.innerHTML = '';
+                        if (g.store_url) {
+                            var a = document.createElement('a');
+                            a.className = 'game-store-link';
+                            a.href = g.store_url;
+                            a.target = '_blank';
+                            a.rel = 'noopener noreferrer';
+                            a.textContent = g.store_label || 'Voir la page du jeu ↗';
+                            linksEl.appendChild(a);
+                        }
+                    }
                     if (editBtn) {
                         editBtn.dataset.title = g.title;
                         editBtn.dataset.description = g.description;
                         editBtn.dataset.price = g.price;
                         editBtn.dataset.imageUrl = g.image_url || '';
+                        editBtn.dataset.storeUrl = g.store_url || '';
                     }
                     if (delBtn) {
                         delBtn.dataset.title = g.title;

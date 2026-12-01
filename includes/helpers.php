@@ -87,6 +87,64 @@ function is_safe_image_src(?string $src): bool
 }
 
 /**
+ * Vérifie qu'une URL externe de fiche de jeu est valide (http:// ou https://).
+ */
+function is_safe_external_url(?string $url): bool
+{
+    if ($url === null) {
+        return false;
+    }
+    $url = trim($url);
+    if ($url === '' || preg_match('#^https?://#i', $url) !== 1) {
+        return false;
+    }
+    return filter_var($url, FILTER_VALIDATE_URL) !== false;
+}
+
+/**
+ * Retourne un libellé adapté pour le lien vers la fiche du jeu.
+ */
+function game_link_label(string $url): string
+{
+    $host = parse_url($url, PHP_URL_HOST);
+    if (is_string($host) && stripos($host, 'steampowered.com') !== false) {
+        return 'Voir sur Steam ↗';
+    }
+    return 'Voir la page du jeu ↗';
+}
+
+/**
+ * Ajoute automatiquement la colonne store_url si la base a été importée avant cette mise à jour,
+ * puis remplit les liens Steam des jeux déjà présents.
+ */
+function ensure_store_url_column(PDO $pdo): void
+{
+    if (!empty($_SESSION['schema_store_url_ok'])) {
+        return;
+    }
+
+    $col = $pdo->query("SHOW COLUMNS FROM `games` LIKE 'store_url'")->fetch();
+    if (!$col) {
+        $pdo->exec('ALTER TABLE `games` ADD COLUMN `store_url` VARCHAR(500) DEFAULT NULL AFTER `image_url`');
+
+        $rows = $pdo->query('SELECT id, image_url FROM games WHERE store_url IS NULL AND image_url IS NOT NULL')->fetchAll();
+        if (!empty($rows)) {
+            $upd = $pdo->prepare('UPDATE games SET store_url = :store_url WHERE id = :id');
+            foreach ($rows as $row) {
+                if (preg_match('#/steam/apps/(\d+)/#', (string) $row['image_url'], $m)) {
+                    $upd->execute([
+                        ':store_url' => 'https://store.steampowered.com/app/' . $m[1] . '/',
+                        ':id'        => (int) $row['id'],
+                    ]);
+                }
+            }
+        }
+    }
+
+    $_SESSION['schema_store_url_ok'] = true;
+}
+
+/**
  * Retourne 1 à 2 initiales majuscules à partir d'un pseudo.
  */
 function avatar_initials(string $pseudo): string
@@ -121,11 +179,20 @@ function avatar_color(string $pseudo): string
 function render_avatar_html(?string $avatar, string $pseudo, string $sizeClass = 'avatar-sm'): string
 {
     $safePseudo = e($pseudo);
-    if (is_safe_image_src($avatar)) {
-        return '<img class="avatar ' . e($sizeClass) . '" src="' . e($avatar) . '" alt="' . $safePseudo . '" loading="lazy">';
-    }
     $initials = e(avatar_initials($pseudo));
     $bg = e(avatar_color($pseudo));
+
+    if (is_safe_image_src($avatar)) {
+        $src = trim((string) $avatar);
+        $isLocal = strpos($src, 'uploads/') === 0;
+        $localExists = !$isLocal || is_file(APP_ROOT . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $src));
+
+        if ($localExists) {
+            return '<img class="avatar ' . e($sizeClass) . '" src="' . e($src) . '" alt="' . $safePseudo
+                . '" data-initials="' . $initials . '" data-bg="' . $bg . '" loading="lazy">';
+        }
+    }
+
     return '<span class="avatar avatar-fallback ' . e($sizeClass) . '" style="background:' . $bg . '" aria-hidden="true">' . $initials . '</span>';
 }
 
@@ -323,11 +390,11 @@ function group_vote_rows(array $rows): array
             'user_id' => (int) $row['user_id'],
             'pseudo'  => (string) $row['pseudo'],
             'avatar'  => $row['avatar'] !== null ? (string) $row['avatar'] : null,
-            'owned'   => ((int) $row['owned']) === 1,
+            'owned'   => (int) $row['owned'],
         ];
 
         if ($row['interested'] === null) {
-            if ($item['owned']) {
+            if ($item['owned'] > 0) {
                 $grouped['owned_only'][] = $item;
             }
         } elseif ((int) $row['interested'] === 1) {
@@ -394,8 +461,10 @@ function render_voter_chips(array $voters, bool $showOwnedBadge = true): string
         $html .= '<li class="voter-chip">';
         $html .= render_avatar_html($v['avatar'], $v['pseudo'], 'avatar-xs');
         $html .= '<span class="voter-name">' . e($v['pseudo']) . '</span>';
-        if ($showOwnedBadge && $v['owned']) {
+        if ($showOwnedBadge && $v['owned'] === 1) {
             $html .= '<span class="badge-owned" title="Possède le jeu">Possède</span>';
+        } elseif ($showOwnedBadge && $v['owned'] === 2) {
+            $html .= '<span class="badge-family" title="Accès via la famille Steam">Famille</span>';
         }
         $html .= '</li>';
     }
@@ -434,8 +503,8 @@ function render_voters_html(array $votersData): string
 
     if (!empty($ownedOnly)) {
         $html .= '<div class="voter-group voter-group-owned">';
-        $html .= '<div class="voter-group-title">Possèdent le jeu (' . count($ownedOnly) . ')</div>';
-        $html .= render_voter_chips($ownedOnly, false);
+        $html .= '<div class="voter-group-title">Possèdent / Famille (' . count($ownedOnly) . ')</div>';
+        $html .= render_voter_chips($ownedOnly, true);
         $html .= '</div>';
     }
 

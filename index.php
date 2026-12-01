@@ -112,6 +112,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             set_flash('error', 'Choisissez un utilisateur avant d\'ajouter un jeu.');
             redirect_self();
         }
+        ensure_store_url_column($pdo);
 
         $title = trim((string) ($_POST['title'] ?? ''));
         $description = trim((string) ($_POST['description'] ?? ''));
@@ -151,15 +152,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
+        $storeUrl = null;
+        $postedStoreUrl = trim((string) ($_POST['store_url'] ?? ''));
+        if ($postedStoreUrl !== '') {
+            if (!is_safe_external_url($postedStoreUrl)) {
+                set_flash('error', 'Le lien du jeu doit commencer par http:// ou https://.');
+                redirect_self('#add-game');
+            }
+            $storeUrl = $postedStoreUrl;
+        }
+
         $ins = $pdo->prepare(
-            'INSERT INTO games (title, description, price, image_url, added_by)
-             VALUES (:title, :description, :price, :image_url, :added_by)'
+            'INSERT INTO games (title, description, price, image_url, store_url, added_by)
+             VALUES (:title, :description, :price, :image_url, :store_url, :added_by)'
         );
         $ins->execute([
             ':title'       => $title,
             ':description' => $description,
             ':price'       => $price,
             ':image_url'   => $imageUrl,
+            ':store_url'   => $storeUrl,
             ':added_by'    => (int) $_SESSION['user_id'],
         ]);
 
@@ -196,7 +208,8 @@ if ($siteUnlocked) {
     }
 
     if ($currentUser !== null) {
-        $games = $pdo->query('SELECT id, title, description, price, image_url FROM games ORDER BY id ASC')->fetchAll();
+        ensure_store_url_column($pdo);
+        $games = $pdo->query('SELECT id, title, description, price, image_url, store_url FROM games ORDER BY id ASC')->fetchAll();
         $allVotes = get_all_votes_grouped($pdo);
 
         $stmtMy = $pdo->prepare('SELECT game_id, interested, owned FROM votes WHERE user_id = :uid');
@@ -432,6 +445,7 @@ if ($siteUnlocked) {
                                         data-description="<?= e($game['description']) ?>"
                                         data-price="<?= e(number_format((float) $game['price'], 2, '.', '')) ?>"
                                         data-image-url="<?= e((string) ($game['image_url'] ?? '')) ?>"
+                                        data-store-url="<?= e((string) ($game['store_url'] ?? '')) ?>"
                                     >✏️</button>
                                     <button
                                         type="button"
@@ -444,6 +458,11 @@ if ($siteUnlocked) {
                                 </div>
                             </div>
                             <p class="game-desc"><?= nl2br(e($game['description'])) ?></p>
+                            <div class="game-links">
+                                <?php if (is_safe_external_url($game['store_url'] ?? null)): ?>
+                                    <a class="game-store-link" href="<?= e($game['store_url']) ?>" target="_blank" rel="noopener noreferrer"><?= e(game_link_label($game['store_url'])) ?></a>
+                                <?php endif; ?>
+                            </div>
                         </div>
                     </div>
 
@@ -473,6 +492,13 @@ if ($siteUnlocked) {
                                 data-vote-owned="1"
                                 aria-pressed="<?= $myOwned === 1 ? 'true' : 'false' ?>">
                             <?= $myOwned === 1 ? '✅ J\'ai le jeu' : '⬜ J\'ai le jeu' ?>
+                        </button>
+
+                        <button type="button"
+                                class="vote-btn vote-btn-family <?= $myOwned === 2 ? 'is-active' : '' ?>"
+                                data-vote-owned="2"
+                                aria-pressed="<?= $myOwned === 2 ? 'true' : 'false' ?>">
+                            <?= $myOwned === 2 ? '✅ Famille Steam' : '⬜ Famille Steam' ?>
                         </button>
 
                         <div class="vote-status" aria-live="polite"></div>
@@ -505,6 +531,11 @@ if ($siteUnlocked) {
                 <label class="field">
                     <span>Description *</span>
                     <textarea name="description" rows="3" placeholder="En quelques mots, c'est quoi comme jeu et pourquoi y jouer ?" required></textarea>
+                </label>
+
+                <label class="field">
+                    <span>Lien vers le jeu (Steam, site officiel... — optionnel)</span>
+                    <input type="url" name="store_url" placeholder="https://store.steampowered.com/app/...">
                 </label>
 
                 <div class="form-grid-2">
@@ -582,6 +613,11 @@ if ($siteUnlocked) {
                 <label class="field">
                     <span>Description *</span>
                     <textarea name="description" id="editGameDesc" rows="3" required></textarea>
+                </label>
+
+                <label class="field">
+                    <span>Lien vers le jeu (Steam, site officiel... — optionnel)</span>
+                    <input type="url" name="store_url" id="editGameStoreUrl" placeholder="https://store.steampowered.com/app/...">
                 </label>
 
                 <label class="field">

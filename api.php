@@ -52,7 +52,8 @@ if ($action === 'vote') {
         $interested = 0;
     }
 
-    $owned = (!empty($_POST['owned']) && (string) $_POST['owned'] === '1') ? 1 : 0;
+    $rawOwned = isset($_POST['owned']) ? (int) $_POST['owned'] : 0;
+    $owned = ($rawOwned === 1 || $rawOwned === 2) ? $rawOwned : 0;
 
     if ($interested === null && $owned === 0) {
         $del = $pdo->prepare('DELETE FROM votes WHERE user_id = :uid AND game_id = :gid');
@@ -128,6 +129,8 @@ if ($action === 'update_avatar') {
 }
 
 if ($action === 'edit_game') {
+    ensure_store_url_column($pdo);
+
     $gameId = isset($_POST['game_id']) ? (int) $_POST['game_id'] : 0;
     if ($gameId <= 0) {
         json_response(['ok' => false, 'error' => 'Jeu invalide.'], 400);
@@ -182,9 +185,22 @@ if ($action === 'edit_game') {
         }
     }
 
+    $newStoreUrl = null;
+    if (array_key_exists('store_url', $_POST)) {
+        $postedStoreUrl = trim((string) $_POST['store_url']);
+        if ($postedStoreUrl !== '') {
+            if (!is_safe_external_url($postedStoreUrl)) {
+                json_response(['ok' => false, 'error' => 'Lien du jeu invalide (utilisez http:// ou https://).'], 400);
+            }
+            $newStoreUrl = $postedStoreUrl;
+        }
+    } else {
+        $newStoreUrl = $game['store_url'] ?? null;
+    }
+
     $upd = $pdo->prepare(
         'UPDATE games
-         SET title = :title, description = :description, price = :price, image_url = :image_url
+         SET title = :title, description = :description, price = :price, image_url = :image_url, store_url = :store_url
          WHERE id = :id'
     );
     $upd->execute([
@@ -192,6 +208,7 @@ if ($action === 'edit_game') {
         ':description' => $description,
         ':price'       => $price,
         ':image_url'   => $newImageUrl,
+        ':store_url'   => $newStoreUrl,
         ':id'          => $gameId,
     ]);
 
@@ -204,6 +221,8 @@ if ($action === 'edit_game') {
             'price'           => number_format($price, 2, '.', ''),
             'price_formatted' => format_price($price),
             'image_url'       => $newImageUrl,
+            'store_url'       => $newStoreUrl,
+            'store_label'     => $newStoreUrl ? game_link_label($newStoreUrl) : '',
         ],
     ]);
 }
