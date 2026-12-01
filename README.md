@@ -3,10 +3,10 @@
 Application PHP + MySQL légère (thème clair / sombre) conçue pour l'hébergement universitaire AMU (PedaWeb).
 
 ## Fonctionnalités
-- **Mot de passe d'accès simple** (`planque` par défaut, modifiable dans `secret.php`).
+
 - **Sélection / création d'utilisateur** au démarrage, avec **photo de profil compressée automatiquement** (WebP/JPEG `160×160`) et possibilité de modifier ou supprimer sa photo.
 - **Disposition 3 colonnes** pour chaque jeu :
-  - **À gauche** : qui dans le groupe a voté (*Intéressés*, *Pas intéressés*, *Possèdent le jeu*).
+  - **À gauche** : qui dans le groupe a voté (_Intéressés_, _Pas intéressés_, _Possèdent le jeu_).
   - **Au centre** : image, titre, prix, description, boutons modifier / supprimer.
   - **À droite** : vote en direct (**Intéressé**, **Pas intéressé**, **J'ai le jeu**).
 - **28 jeux pré-remplis** dans `database.sql` (avec bannières Steam, descriptions en français et prix en euros).
