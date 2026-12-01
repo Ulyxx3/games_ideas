@@ -1,0 +1,610 @@
+<?php
+require_once __DIR__ . '/secret.php';
+require_once __DIR__ . '/includes/helpers.php';
+
+start_app_session();
+$csrf = csrf_token();
+
+function set_flash(string $type, string $message): void
+{
+    $_SESSION['flash'] = ['type' => $type, 'message' => $message];
+}
+
+function redirect_self(string $hash = ''): void
+{
+    $target = strtok($_SERVER['REQUEST_URI'] ?? 'index.php', '?') ?: 'index.php';
+    header('Location: ' . $target . $hash);
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $postedCsrf = $_POST['csrf_token'] ?? '';
+    if (!verify_csrf($postedCsrf)) {
+        set_flash('error', 'Session expirée ou jeton invalide. Veuillez réessayer.');
+        redirect_self();
+    }
+
+    $action = $_POST['action'] ?? '';
+
+    if ($action === 'unlock_site') {
+        $password = (string) ($_POST['password'] ?? '');
+        if (hash_equals(SITE_PASSWORD, $password)) {
+            session_regenerate_id(true);
+            $_SESSION['site_unlocked'] = true;
+            set_flash('success', 'Accès déverrouillé ! Choisis ton profil ou crée-en un.');
+        } else {
+            set_flash('error', 'Mot de passe incorrect.');
+        }
+        redirect_self();
+    }
+
+    if ($action === 'lock_site') {
+        $_SESSION = [];
+        if (ini_get('session.use_cookies')) {
+            $params = session_get_cookie_params();
+            setcookie(session_name(), '', time() - 42000, $params['path'], $params['domain'], $params['secure'], $params['httponly']);
+        }
+        session_destroy();
+        redirect_self();
+    }
+
+    if (empty($_SESSION['site_unlocked'])) {
+        set_flash('error', 'Veuillez entrer le mot de passe du site.');
+        redirect_self();
+    }
+
+    if ($action === 'select_user') {
+        $uid = isset($_POST['user_id']) ? (int) $_POST['user_id'] : 0;
+        $stmt = $pdo->prepare('SELECT id FROM users WHERE id = :id');
+        $stmt->execute([':id' => $uid]);
+        if ($stmt->fetch()) {
+            $_SESSION['user_id'] = $uid;
+        } else {
+            set_flash('error', 'Utilisateur introuvable.');
+        }
+        redirect_self();
+    }
+
+    if ($action === 'switch_user') {
+        unset($_SESSION['user_id']);
+        redirect_self();
+    }
+
+    if ($action === 'create_user') {
+        $pseudo = trim((string) ($_POST['pseudo'] ?? ''));
+        $len = function_exists('mb_strlen') ? mb_strlen($pseudo, 'UTF-8') : strlen($pseudo);
+
+        if ($len < 2 || $len > 60) {
+            set_flash('error', 'Le pseudo doit contenir entre 2 et 60 caractères.');
+            redirect_self();
+        }
+
+        $check = $pdo->prepare('SELECT id FROM users WHERE pseudo = :pseudo');
+        $check->execute([':pseudo' => $pseudo]);
+        if ($check->fetch()) {
+            set_flash('error', 'Ce pseudo existe déjà. Clique dessus dans la liste pour te connecter.');
+            redirect_self();
+        }
+
+        $avatarPath = null;
+        if (!empty($_FILES['avatar']) && ($_FILES['avatar']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+            $upload = compress_and_save_image($_FILES['avatar'], 'avatars', 160, 160, true, 78);
+            if (!$upload['ok']) {
+                set_flash('error', $upload['error']);
+                redirect_self();
+            }
+            $avatarPath = $upload['path'];
+        }
+
+        $ins = $pdo->prepare('INSERT INTO users (pseudo, avatar) VALUES (:pseudo, :avatar)');
+        $ins->execute([
+            ':pseudo' => $pseudo,
+            ':avatar' => $avatarPath,
+        ]);
+
+        $_SESSION['user_id'] = (int) $pdo->lastInsertId();
+        set_flash('success', 'Bienvenue ' . $pseudo . ' !');
+        redirect_self();
+    }
+
+    if ($action === 'add_game') {
+        if (empty($_SESSION['user_id'])) {
+            set_flash('error', 'Choisissez un utilisateur avant d\'ajouter un jeu.');
+            redirect_self();
+        }
+
+        $title = trim((string) ($_POST['title'] ?? ''));
+        $description = trim((string) ($_POST['description'] ?? ''));
+        $rawPrice = str_replace(',', '.', trim((string) ($_POST['price'] ?? '0')));
+        $price = ($rawPrice === '') ? 0.0 : (is_numeric($rawPrice) ? max(0.0, round((float) $rawPrice, 2)) : -1);
+
+        $titleLen = function_exists('mb_strlen') ? mb_strlen($title, 'UTF-8') : strlen($title);
+        if ($titleLen < 1 || $titleLen > 120) {
+            set_flash('error', 'Le titre du jeu doit contenir entre 1 et 120 caractères.');
+            redirect_self('#add-game');
+        }
+        if ($description === '') {
+            set_flash('error', 'Merci d\'ajouter une courte description du jeu.');
+            redirect_self('#add-game');
+        }
+        if ($price < 0 || $price > 9999.99) {
+            set_flash('error', 'Le prix indiqué est invalide.');
+            redirect_self('#add-game');
+        }
+
+        $imageUrl = null;
+        if (!empty($_FILES['image_file']) && ($_FILES['image_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+            $upload = compress_and_save_image($_FILES['image_file'], 'games', 800, 450, false, 80);
+            if (!$upload['ok']) {
+                set_flash('error', $upload['error']);
+                redirect_self('#add-game');
+            }
+            $imageUrl = $upload['path'];
+        } else {
+            $postedUrl = trim((string) ($_POST['image_url'] ?? ''));
+            if ($postedUrl !== '') {
+                if (!is_safe_image_src($postedUrl)) {
+                    set_flash('error', 'L\'URL de l\'image doit commencer par http:// ou https://.');
+                    redirect_self('#add-game');
+                }
+                $imageUrl = $postedUrl;
+            }
+        }
+
+        $ins = $pdo->prepare(
+            'INSERT INTO games (title, description, price, image_url, added_by)
+             VALUES (:title, :description, :price, :image_url, :added_by)'
+        );
+        $ins->execute([
+            ':title'       => $title,
+            ':description' => $description,
+            ':price'       => $price,
+            ':image_url'   => $imageUrl,
+            ':added_by'    => (int) $_SESSION['user_id'],
+        ]);
+
+        $newGameId = (int) $pdo->lastInsertId();
+        set_flash('success', 'Jeu « ' . $title . ' » ajouté à la liste !');
+        redirect_self('#game-' . $newGameId);
+    }
+}
+
+$flash = $_SESSION['flash'] ?? null;
+unset($_SESSION['flash']);
+
+$siteUnlocked = !empty($_SESSION['site_unlocked']);
+$currentUser = null;
+$users = [];
+$games = [];
+$allVotes = [];
+$myVotes = [];
+
+if ($siteUnlocked) {
+    $users = $pdo->query('SELECT id, pseudo, avatar FROM users ORDER BY pseudo ASC')->fetchAll();
+
+    if (!empty($_SESSION['user_id'])) {
+        $uid = (int) $_SESSION['user_id'];
+        foreach ($users as $u) {
+            if ((int) $u['id'] === $uid) {
+                $currentUser = $u;
+                break;
+            }
+        }
+        if ($currentUser === null) {
+            unset($_SESSION['user_id']);
+        }
+    }
+
+    if ($currentUser !== null) {
+        $games = $pdo->query('SELECT id, title, description, price, image_url FROM games ORDER BY id ASC')->fetchAll();
+        $allVotes = get_all_votes_grouped($pdo);
+
+        $stmtMy = $pdo->prepare('SELECT game_id, interested, owned FROM votes WHERE user_id = :uid');
+        $stmtMy->execute([':uid' => (int) $currentUser['id']]);
+        foreach ($stmtMy->fetchAll() as $row) {
+            $myVotes[(int) $row['game_id']] = [
+                'interested' => $row['interested'] === null ? null : (int) $row['interested'],
+                'owned'      => (int) $row['owned'],
+            ];
+        }
+    }
+}
+?>
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="csrf-token" content="<?= e($csrf) ?>">
+    <title>Games Ideas — Votes entre potes</title>
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('theme');
+                if (saved === 'light' || saved === 'dark') {
+                    document.documentElement.dataset.theme = saved;
+                } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+                    document.documentElement.dataset.theme = 'dark';
+                } else {
+                    document.documentElement.dataset.theme = 'light';
+                }
+            } catch (err) {
+                document.documentElement.dataset.theme = 'light';
+            }
+        })();
+    </script>
+    <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<?php if (!$siteUnlocked): ?>
+    <div class="auth-shell">
+        <button type="button" class="btn btn-ghost theme-toggle floating-theme" id="themeToggle" aria-label="Changer de thème">
+            <span class="theme-icon" aria-hidden="true"></span>
+            <span class="theme-label">Thème</span>
+        </button>
+
+        <section class="panel auth-card">
+            <div class="auth-header">
+                <span class="brand-badge">🎮 Games Ideas</span>
+                <h1>Accès privé</h1>
+                <p class="muted">Entre le mot de passe du groupe pour voir la liste et voter.</p>
+            </div>
+
+            <?php if ($flash): ?>
+                <div class="alert alert-<?= e($flash['type']) ?>" role="alert"><?= e($flash['message']) ?></div>
+            <?php endif; ?>
+
+            <form method="post" class="stack-form">
+                <input type="hidden" name="csrf_token" value="<?= e($csrf) ?>">
+                <input type="hidden" name="action" value="unlock_site">
+
+                <label class="field">
+                    <span>Mot de passe</span>
+                    <input type="password" name="password" placeholder="Mot de passe..." required autofocus autocomplete="current-password">
+                </label>
+
+                <button type="submit" class="btn btn-primary btn-full">Entrer</button>
+            </form>
+        </section>
+    </div>
+
+<?php elseif ($currentUser === null): ?>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <div class="brand">
+                <span class="brand-badge">🎮 Games Ideas</span>
+            </div>
+            <div class="topbar-actions">
+                <button type="button" class="btn btn-ghost" id="themeToggle" aria-label="Changer de thème">
+                    <span class="theme-icon" aria-hidden="true"></span>
+                    <span class="theme-label">Thème</span>
+                </button>
+                <form method="post" class="inline-form">
+                    <input type="hidden" name="csrf_token" value="<?= e($csrf) ?>">
+                    <input type="hidden" name="action" value="lock_site">
+                    <button type="submit" class="btn btn-ghost">Verrouiller</button>
+                </form>
+            </div>
+        </div>
+    </header>
+
+    <main class="container container-narrow">
+        <?php if ($flash): ?>
+            <div class="alert alert-<?= e($flash['type']) ?>" role="alert"><?= e($flash['message']) ?></div>
+        <?php endif; ?>
+
+        <section class="panel user-picker-panel">
+            <h1>Qui es-tu ?</h1>
+            <p class="muted">Choisis ton pseudo pour voter, ou ajoute-toi si tu n'es pas encore dans la liste.</p>
+
+            <?php if (!empty($users)): ?>
+                <div class="user-grid">
+                    <?php foreach ($users as $u): ?>
+                        <form method="post" class="user-card-form">
+                            <input type="hidden" name="csrf_token" value="<?= e($csrf) ?>">
+                            <input type="hidden" name="action" value="select_user">
+                            <input type="hidden" name="user_id" value="<?= (int) $u['id'] ?>">
+                            <button type="submit" class="user-card">
+                                <?= render_avatar_html($u['avatar'], $u['pseudo'], 'avatar-lg') ?>
+                                <span class="user-card-name"><?= e($u['pseudo']) ?></span>
+                            </button>
+                        </form>
+                    <?php endforeach; ?>
+                </div>
+            <?php else: ?>
+                <p class="muted empty-note">Aucun utilisateur enregistré pour le moment. Crée le premier profil ci-dessous !</p>
+            <?php endif; ?>
+        </section>
+
+        <section class="panel create-user-panel">
+            <h2>Pas encore dans la liste ? Ajoute ton profil</h2>
+            <form method="post" enctype="multipart/form-data" class="stack-form">
+                <input type="hidden" name="csrf_token" value="<?= e($csrf) ?>">
+                <input type="hidden" name="action" value="create_user">
+
+                <div class="create-user-row">
+                    <div class="avatar-preview-box" id="createAvatarPreview" aria-hidden="true">
+                        <span>?</span>
+                    </div>
+                    <div class="create-user-fields">
+                        <label class="field">
+                            <span>Ton pseudo *</span>
+                            <input type="text" name="pseudo" maxlength="60" minlength="2" placeholder="Ex : Ulysse" required>
+                        </label>
+                        <label class="field">
+                            <span>Photo de profil (optionnelle — compressée automatiquement)</span>
+                            <input type="file" name="avatar" accept="image/jpeg,image/png,image/webp,image/gif" id="createAvatarInput">
+                        </label>
+                    </div>
+                </div>
+
+                <button type="submit" class="btn btn-primary">Créer et commencer à voter</button>
+            </form>
+        </section>
+    </main>
+
+<?php else: ?>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <div class="brand">
+                <span class="brand-badge">🎮 Games Ideas</span>
+                <span class="games-count"><?= count($games) ?> jeu<?= count($games) > 1 ? 'x' : '' ?></span>
+            </div>
+
+            <div class="topbar-actions">
+                <div class="current-user-pill">
+                    <span id="currentUserAvatar">
+                        <?= render_avatar_html($currentUser['avatar'], $currentUser['pseudo'], 'avatar-sm') ?>
+                    </span>
+                    <span class="current-user-name"><?= e($currentUser['pseudo']) ?></span>
+                </div>
+
+                <button type="button" class="btn btn-ghost" id="openAvatarModal">Ma photo</button>
+
+                <form method="post" class="inline-form">
+                    <input type="hidden" name="csrf_token" value="<?= e($csrf) ?>">
+                    <input type="hidden" name="action" value="switch_user">
+                    <button type="submit" class="btn btn-ghost">Changer de profil</button>
+                </form>
+
+                <button type="button" class="btn btn-ghost" id="themeToggle" aria-label="Changer de thème">
+                    <span class="theme-icon" aria-hidden="true"></span>
+                    <span class="theme-label">Thème</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="container">
+        <?php if ($flash): ?>
+            <div class="alert alert-<?= e($flash['type']) ?>" role="alert"><?= e($flash['message']) ?></div>
+        <?php endif; ?>
+
+        <div class="page-intro">
+            <div>
+                <h1>Liste des jeux</h1>
+                <p class="muted">À gauche les votes du groupe, au centre la fiche du jeu, à droite ton vote.</p>
+            </div>
+            <a href="#add-game" class="btn btn-primary">+ Ajouter un jeu</a>
+        </div>
+
+        <section class="games-list" aria-label="Liste des jeux">
+            <?php foreach ($games as $game):
+                $gid = (int) $game['id'];
+                $votersData = $allVotes[$gid] ?? ['interested' => [], 'not_interested' => [], 'owned_only' => []];
+                $my = $myVotes[$gid] ?? ['interested' => null, 'owned' => 0];
+                $myInterested = $my['interested'];
+                $myOwned = $my['owned'];
+                $imgSrc = is_safe_image_src($game['image_url']) ? $game['image_url'] : '';
+            ?>
+                <article class="game-row" id="game-<?= $gid ?>" data-game-id="<?= $gid ?>">
+                    <!-- Gauche : Qui dans le groupe a déjà voté -->
+                    <aside class="voters-panel" data-voters-panel="<?= $gid ?>">
+                        <div class="panel-mini-title">Votes du groupe</div>
+                        <div class="voters-content">
+                            <?= render_voters_html($votersData) ?>
+                        </div>
+                    </aside>
+
+                    <!-- Centre : Carte du jeu -->
+                    <div class="game-card">
+                        <div class="game-cover">
+                            <?php if ($imgSrc !== ''): ?>
+                                <img src="<?= e($imgSrc) ?>" alt="<?= e($game['title']) ?>" loading="lazy" class="game-cover-img">
+                            <?php else: ?>
+                                <div class="game-cover-placeholder">🎮 Aucune image</div>
+                            <?php endif; ?>
+                        </div>
+
+                        <div class="game-body">
+                            <div class="game-head">
+                                <h2 class="game-title"><?= e($game['title']) ?></h2>
+                                <div class="game-head-meta">
+                                    <span class="price-pill <?= (float) $game['price'] <= 0 ? 'price-free' : '' ?>"><?= e(format_price($game['price'])) ?></span>
+                                    <button
+                                        type="button"
+                                        class="btn-icon js-edit-game"
+                                        title="Modifier ce jeu"
+                                        aria-label="Modifier <?= e($game['title']) ?>"
+                                        data-game-id="<?= $gid ?>"
+                                        data-title="<?= e($game['title']) ?>"
+                                        data-description="<?= e($game['description']) ?>"
+                                        data-price="<?= e(number_format((float) $game['price'], 2, '.', '')) ?>"
+                                        data-image-url="<?= e((string) ($game['image_url'] ?? '')) ?>"
+                                    >✏️</button>
+                                    <button
+                                        type="button"
+                                        class="btn-icon btn-icon-danger js-delete-game"
+                                        title="Supprimer ce jeu"
+                                        aria-label="Supprimer <?= e($game['title']) ?>"
+                                        data-game-id="<?= $gid ?>"
+                                        data-title="<?= e($game['title']) ?>"
+                                    >🗑️</button>
+                                </div>
+                            </div>
+                            <p class="game-desc"><?= nl2br(e($game['description'])) ?></p>
+                        </div>
+                    </div>
+
+                    <!-- Droite : Interface pour voter -->
+                    <div class="vote-controls"
+                         data-game-id="<?= $gid ?>"
+                         data-interested="<?= $myInterested === null ? '' : (string) $myInterested ?>"
+                         data-owned="<?= (string) $myOwned ?>">
+                        <div class="panel-mini-title">Ton vote</div>
+
+                        <button type="button"
+                                class="vote-btn vote-btn-yes <?= $myInterested === 1 ? 'is-active' : '' ?>"
+                                data-vote-interest="1"
+                                aria-pressed="<?= $myInterested === 1 ? 'true' : 'false' ?>">
+                            👍 Intéressé
+                        </button>
+
+                        <button type="button"
+                                class="vote-btn vote-btn-no <?= $myInterested === 0 ? 'is-active' : '' ?>"
+                                data-vote-interest="0"
+                                aria-pressed="<?= $myInterested === 0 ? 'true' : 'false' ?>">
+                            👎 Pas intéressé
+                        </button>
+
+                        <button type="button"
+                                class="vote-btn vote-btn-owned <?= $myOwned === 1 ? 'is-active' : '' ?>"
+                                data-vote-owned="1"
+                                aria-pressed="<?= $myOwned === 1 ? 'true' : 'false' ?>">
+                            <?= $myOwned === 1 ? '✅ J\'ai le jeu' : '⬜ J\'ai le jeu' ?>
+                        </button>
+
+                        <div class="vote-status" aria-live="polite"></div>
+                    </div>
+                </article>
+            <?php endforeach; ?>
+        </section>
+
+        <!-- Fin de liste : Ajouter un jeu -->
+        <section class="panel add-game-section" id="add-game">
+            <h2>Proposer un nouveau jeu</h2>
+            <p class="muted">Ajoute un jeu à la liste avec son image (compressée automatiquement), son titre, son prix et sa description.</p>
+
+            <form method="post" enctype="multipart/form-data" class="stack-form">
+                <input type="hidden" name="csrf_token" value="<?= e($csrf) ?>">
+                <input type="hidden" name="action" value="add_game">
+
+                <div class="form-grid-2">
+                    <label class="field">
+                        <span>Titre du jeu *</span>
+                        <input type="text" name="title" maxlength="120" placeholder="Ex : Repo, Helldivers 2..." required>
+                    </label>
+
+                    <label class="field">
+                        <span>Prix (€ — laisser 0 si gratuit)</span>
+                        <input type="number" name="price" step="0.01" min="0" max="9999.99" value="0" placeholder="0.00">
+                    </label>
+                </div>
+
+                <label class="field">
+                    <span>Description *</span>
+                    <textarea name="description" rows="3" placeholder="En quelques mots, c'est quoi comme jeu et pourquoi y jouer ?" required></textarea>
+                </label>
+
+                <div class="form-grid-2">
+                    <label class="field">
+                        <span>Uploader une image (compressée)</span>
+                        <input type="file" name="image_file" accept="image/jpeg,image/png,image/webp,image/gif" id="addGameFileInput">
+                    </label>
+
+                    <label class="field">
+                        <span>Ou coller l'URL d'une image (optionnel)</span>
+                        <input type="url" name="image_url" placeholder="https://...">
+                    </label>
+                </div>
+
+                <div class="image-preview-wrap" id="addGamePreviewWrap" hidden>
+                    <img id="addGamePreviewImg" alt="Aperçu du jeu">
+                </div>
+
+                <button type="submit" class="btn btn-primary">Ajouter le jeu à la liste</button>
+            </form>
+        </section>
+    </main>
+
+    <!-- Modal : Modifier / supprimer ma photo de profil -->
+    <dialog class="modal" id="avatarModal">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h3>Ma photo de profil</h3>
+                <button type="button" class="btn-icon" data-close-modal="avatarModal" aria-label="Fermer">✕</button>
+            </div>
+
+            <form id="avatarForm" class="stack-form" enctype="multipart/form-data">
+                <div class="modal-avatar-preview" id="modalAvatarPreview">
+                    <?= render_avatar_html($currentUser['avatar'], $currentUser['pseudo'], 'avatar-xl') ?>
+                </div>
+
+                <label class="field">
+                    <span>Nouvelle photo (compressée en 160×160)</span>
+                    <input type="file" name="avatar" accept="image/jpeg,image/png,image/webp,image/gif" id="modalAvatarInput">
+                </label>
+
+                <div class="modal-feedback" id="avatarFeedback"></div>
+
+                <div class="modal-actions">
+                    <button type="button" class="btn btn-danger-outline" id="removeAvatarBtn">Supprimer la photo</button>
+                    <button type="submit" class="btn btn-primary">Enregistrer</button>
+                </div>
+            </form>
+        </div>
+    </dialog>
+
+    <!-- Modal : Modifier un jeu -->
+    <dialog class="modal" id="editGameModal">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h3>Modifier le jeu</h3>
+                <button type="button" class="btn-icon" data-close-modal="editGameModal" aria-label="Fermer">✕</button>
+            </div>
+
+            <form id="editGameForm" class="stack-form" enctype="multipart/form-data">
+                <input type="hidden" name="game_id" id="editGameId">
+
+                <div class="form-grid-2">
+                    <label class="field">
+                        <span>Titre *</span>
+                        <input type="text" name="title" id="editGameTitle" maxlength="120" required>
+                    </label>
+
+                    <label class="field">
+                        <span>Prix (€)</span>
+                        <input type="number" name="price" id="editGamePrice" step="0.01" min="0" max="9999.99" required>
+                    </label>
+                </div>
+
+                <label class="field">
+                    <span>Description *</span>
+                    <textarea name="description" id="editGameDesc" rows="3" required></textarea>
+                </label>
+
+                <label class="field">
+                    <span>URL de l'image</span>
+                    <input type="text" name="image_url" id="editGameImageUrl" placeholder="https://... ou vide pour retirer">
+                </label>
+
+                <label class="field">
+                    <span>Ou remplacer par un nouveau fichier (compressé)</span>
+                    <input type="file" name="image_file" id="editGameFile" accept="image/jpeg,image/png,image/webp,image/gif">
+                </label>
+
+                <div class="modal-feedback" id="editGameFeedback"></div>
+
+                <div class="modal-actions">
+                    <button type="button" class="btn btn-ghost" data-close-modal="editGameModal">Annuler</button>
+                    <button type="submit" class="btn btn-primary">Enregistrer</button>
+                </div>
+            </form>
+        </div>
+    </dialog>
+<?php endif; ?>
+
+<script src="assets/app.js"></script>
+</body>
+</html>

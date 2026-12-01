@@ -1,0 +1,443 @@
+<?php
+/**
+ * Fonctions utilitaires (compatibles PHP 7.4+ et PHP 8.x).
+ */
+
+define('APP_ROOT', dirname(__DIR__));
+
+/**
+ * Démarre la session PHP avec des options saines.
+ */
+function start_app_session(): void
+{
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        return;
+    }
+
+    $isHttps = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+    session_name('games_ideas_sid');
+    session_set_cookie_params([
+        'lifetime' => 60 * 60 * 24 * 30,
+        'path'     => '/',
+        'secure'   => $isHttps,
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+    session_start();
+}
+
+/**
+ * Échappe une chaîne pour le HTML.
+ */
+function e($value): string
+{
+    return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+}
+
+/**
+ * Retourne ou génère le jeton CSRF de la session.
+ */
+function csrf_token(): string
+{
+    if (empty($_SESSION['csrf_token'])) {
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    }
+    return $_SESSION['csrf_token'];
+}
+
+/**
+ * Vérifie un jeton CSRF soumis par formulaire ou requête AJAX.
+ */
+function verify_csrf(?string $token): bool
+{
+    if (!is_string($token) || empty($_SESSION['csrf_token'])) {
+        return false;
+    }
+    return hash_equals($_SESSION['csrf_token'], $token);
+}
+
+/**
+ * Formate un prix en euros ou "Gratuit".
+ */
+function format_price($price): string
+{
+    $num = (float) $price;
+    if ($num <= 0.0) {
+        return 'Gratuit';
+    }
+    return number_format($num, 2, ',', ' ') . ' €';
+}
+
+/**
+ * Vérifie qu'une source d'image est sûre (http(s) ou dossier local uploads/).
+ */
+function is_safe_image_src(?string $src): bool
+{
+    if ($src === null) {
+        return false;
+    }
+    $src = trim($src);
+    if ($src === '' || strpos($src, '..') !== false) {
+        return false;
+    }
+    if (preg_match('#^https?://#i', $src) === 1) {
+        return filter_var($src, FILTER_VALIDATE_URL) !== false;
+    }
+    return strpos($src, 'uploads/avatars/') === 0 || strpos($src, 'uploads/games/') === 0;
+}
+
+/**
+ * Retourne 1 à 2 initiales majuscules à partir d'un pseudo.
+ */
+function avatar_initials(string $pseudo): string
+{
+    $clean = trim($pseudo);
+    if ($clean === '') {
+        return '?';
+    }
+    $parts = preg_split('/\s+/u', $clean);
+    if ($parts && count($parts) >= 2) {
+        $first = function_exists('mb_substr') ? mb_substr($parts[0], 0, 1, 'UTF-8') : substr($parts[0], 0, 1);
+        $second = function_exists('mb_substr') ? mb_substr($parts[1], 0, 1, 'UTF-8') : substr($parts[1], 0, 1);
+        $combo = $first . $second;
+    } else {
+        $combo = function_exists('mb_substr') ? mb_substr($clean, 0, 2, 'UTF-8') : substr($clean, 0, 2);
+    }
+    return function_exists('mb_strtoupper') ? mb_strtoupper($combo, 'UTF-8') : strtoupper($combo);
+}
+
+/**
+ * Génère une couleur HSL déterministe pour l'avatar sans photo.
+ */
+function avatar_color(string $pseudo): string
+{
+    $hue = abs(crc32($pseudo)) % 360;
+    return 'hsl(' . $hue . ', 62%, 44%)';
+}
+
+/**
+ * Génère le HTML d'un avatar (image compressée ou pastille d'initiales).
+ */
+function render_avatar_html(?string $avatar, string $pseudo, string $sizeClass = 'avatar-sm'): string
+{
+    $safePseudo = e($pseudo);
+    if (is_safe_image_src($avatar)) {
+        return '<img class="avatar ' . e($sizeClass) . '" src="' . e($avatar) . '" alt="' . $safePseudo . '" loading="lazy">';
+    }
+    $initials = e(avatar_initials($pseudo));
+    $bg = e(avatar_color($pseudo));
+    return '<span class="avatar avatar-fallback ' . e($sizeClass) . '" style="background:' . $bg . '" aria-hidden="true">' . $initials . '</span>';
+}
+
+/**
+ * Supprime un fichier local dans uploads/ s'il existe.
+ */
+function delete_local_upload(?string $relativePath): void
+{
+    if ($relativePath === null || $relativePath === '') {
+        return;
+    }
+    $path = str_replace('\\', '/', trim($relativePath));
+    if (strpos($path, '..') !== false) {
+        return;
+    }
+    if (strpos($path, 'uploads/avatars/') !== 0 && strpos($path, 'uploads/games/') !== 0) {
+        return;
+    }
+    $fullPath = APP_ROOT . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $path);
+    if (is_file($fullPath)) {
+        @unlink($fullPath);
+    }
+}
+
+/**
+ * Valide, redimensionne et compresse une image envoyée (WebP prioritaire, JPEG en secours).
+ *
+ * @return array{ok:bool,path?:string,error?:string}
+ */
+function compress_and_save_image(
+    array $file,
+    string $subdir,
+    int $maxW,
+    int $maxH,
+    bool $squareCrop = false,
+    int $quality = 78
+): array {
+    if (!isset($file['error']) || is_array($file['error'])) {
+        return ['ok' => false, 'error' => 'Envoi de fichier invalide.'];
+    }
+
+    if ($file['error'] === UPLOAD_ERR_INI_SIZE || $file['error'] === UPLOAD_ERR_FORM_SIZE) {
+        return ['ok' => false, 'error' => 'Image trop lourde pour le serveur (max 8 Mo conseillé).'];
+    }
+    if ($file['error'] !== UPLOAD_ERR_OK) {
+        return ['ok' => false, 'error' => 'Erreur lors de l\'envoi du fichier (code ' . (int) $file['error'] . ').'];
+    }
+
+    if (empty($file['tmp_name']) || !is_uploaded_file($file['tmp_name'])) {
+        return ['ok' => false, 'error' => 'Fichier temporaire introuvable.'];
+    }
+
+    if (($file['size'] ?? 0) > 8 * 1024 * 1024) {
+        return ['ok' => false, 'error' => 'L\'image dépasse 8 Mo.'];
+    }
+
+    $info = @getimagesize($file['tmp_name']);
+    if ($info === false || empty($info[0]) || empty($info[1])) {
+        return ['ok' => false, 'error' => 'Le fichier n\'est pas une image valide (JPG, PNG, WebP ou GIF).'];
+    }
+
+    $type = (int) $info[2];
+    $allowed = [IMAGETYPE_JPEG => 'jpg', IMAGETYPE_PNG => 'png', IMAGETYPE_WEBP => 'webp', IMAGETYPE_GIF => 'gif'];
+    if (!isset($allowed[$type])) {
+        return ['ok' => false, 'error' => 'Format non supporté. Utilisez JPG, PNG, WebP ou GIF.'];
+    }
+
+    $targetDir = APP_ROOT . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . $subdir;
+    if (!is_dir($targetDir) && !@mkdir($targetDir, 0755, true)) {
+        return ['ok' => false, 'error' => 'Impossible de créer le dossier uploads/' . $subdir . ' (vérifiez les droits chmod).'];
+    }
+    if (!is_writable($targetDir)) {
+        return ['ok' => false, 'error' => 'Le dossier uploads/' . $subdir . ' n\'est pas accessible en écriture (chmod 755 ou 775).'];
+    }
+
+    $prefix = ($subdir === 'avatars') ? 'u_' : 'g_';
+    $token = bin2hex(random_bytes(8));
+
+    // Si GD n'est pas installé, sauvegarde sécurisée du fichier vérifié
+    if (!extension_loaded('gd')) {
+        $ext = $allowed[$type];
+        $filename = $prefix . $token . '.' . $ext;
+        $dest = $targetDir . DIRECTORY_SEPARATOR . $filename;
+        if (!move_uploaded_file($file['tmp_name'], $dest)) {
+            return ['ok' => false, 'error' => 'Échec lors de l\'enregistrement de l\'image.'];
+        }
+        return ['ok' => true, 'path' => 'uploads/' . $subdir . '/' . $filename];
+    }
+
+    $src = null;
+    if ($type === IMAGETYPE_JPEG && function_exists('imagecreatefromjpeg')) {
+        $src = @imagecreatefromjpeg($file['tmp_name']);
+    } elseif ($type === IMAGETYPE_PNG && function_exists('imagecreatefrompng')) {
+        $src = @imagecreatefrompng($file['tmp_name']);
+    } elseif ($type === IMAGETYPE_WEBP && function_exists('imagecreatefromwebp')) {
+        $src = @imagecreatefromwebp($file['tmp_name']);
+    } elseif ($type === IMAGETYPE_GIF && function_exists('imagecreatefromgif')) {
+        $src = @imagecreatefromgif($file['tmp_name']);
+    }
+
+    if (!$src) {
+        return ['ok' => false, 'error' => 'Impossible de décoder cette image avec GD.'];
+    }
+
+    // Correction d'orientation EXIF pour les photos JPEG (téléphones)
+    if ($type === IMAGETYPE_JPEG && function_exists('exif_read_data') && function_exists('imagerotate')) {
+        $exif = @exif_read_data($file['tmp_name']);
+        if (is_array($exif) && !empty($exif['Orientation'])) {
+            $orientation = (int) $exif['Orientation'];
+            $angle = 0;
+            if ($orientation === 3) {
+                $angle = 180;
+            } elseif ($orientation === 6) {
+                $angle = -90;
+            } elseif ($orientation === 8) {
+                $angle = 90;
+            }
+            if ($angle !== 0) {
+                $rotated = @imagerotate($src, $angle, 0);
+                if ($rotated) {
+                    @imagedestroy($src);
+                    $src = $rotated;
+                }
+            }
+        }
+    }
+
+    $origW = imagesx($src);
+    $origH = imagesy($src);
+
+    if ($squareCrop) {
+        $side = min($origW, $origH);
+        $srcX = (int) floor(($origW - $side) / 2);
+        $srcY = (int) floor(($origH - $side) / 2);
+        $dstW = $maxW;
+        $dstH = $maxH;
+        $srcW = $side;
+        $srcH = $side;
+    } else {
+        $srcX = 0;
+        $srcY = 0;
+        $srcW = $origW;
+        $srcH = $origH;
+        $scale = min($maxW / max(1, $origW), $maxH / max(1, $origH), 1.0);
+        $dstW = max(1, (int) round($origW * $scale));
+        $dstH = max(1, (int) round($origH * $scale));
+    }
+
+    $dst = imagecreatetruecolor($dstW, $dstH);
+    $useWebp = function_exists('imagewebp');
+
+    if ($useWebp) {
+        imagealphablending($dst, false);
+        imagesavealpha($dst, true);
+        $transparent = imagecolorallocatealpha($dst, 0, 0, 0, 127);
+        imagefilledrectangle($dst, 0, 0, $dstW, $dstH, $transparent);
+    } else {
+        $white = imagecolorallocate($dst, 255, 255, 255);
+        imagefilledrectangle($dst, 0, 0, $dstW, $dstH, $white);
+    }
+
+    imagecopyresampled($dst, $src, 0, 0, $srcX, $srcY, $dstW, $dstH, $srcW, $srcH);
+
+    $ext = $useWebp ? 'webp' : 'jpg';
+    $filename = $prefix . $token . '.' . $ext;
+    $dest = $targetDir . DIRECTORY_SEPARATOR . $filename;
+
+    $saved = $useWebp
+        ? @imagewebp($dst, $dest, $quality)
+        : @imagejpeg($dst, $dest, $quality);
+
+    @imagedestroy($src);
+    @imagedestroy($dst);
+
+    if (!$saved || !is_file($dest)) {
+        return ['ok' => false, 'error' => 'Échec lors de la compression de l\'image.'];
+    }
+
+    return ['ok' => true, 'path' => 'uploads/' . $subdir . '/' . $filename];
+}
+
+/**
+ * Regroupe les votes d'un jeu par catégorie (intéressés, pas intéressés, possède uniquement).
+ */
+function group_vote_rows(array $rows): array
+{
+    $grouped = [
+        'interested'     => [],
+        'not_interested' => [],
+        'owned_only'     => [],
+    ];
+
+    foreach ($rows as $row) {
+        $item = [
+            'user_id' => (int) $row['user_id'],
+            'pseudo'  => (string) $row['pseudo'],
+            'avatar'  => $row['avatar'] !== null ? (string) $row['avatar'] : null,
+            'owned'   => ((int) $row['owned']) === 1,
+        ];
+
+        if ($row['interested'] === null) {
+            if ($item['owned']) {
+                $grouped['owned_only'][] = $item;
+            }
+        } elseif ((int) $row['interested'] === 1) {
+            $grouped['interested'][] = $item;
+        } else {
+            $grouped['not_interested'][] = $item;
+        }
+    }
+
+    return $grouped;
+}
+
+/**
+ * Récupère tous les votes de tous les jeux en une seule requête (pour index.php).
+ *
+ * @return array<int, array>
+ */
+function get_all_votes_grouped(PDO $pdo): array
+{
+    $sql = 'SELECT v.game_id, v.user_id, v.interested, v.owned, u.pseudo, u.avatar
+            FROM votes v
+            INNER JOIN users u ON u.id = v.user_id
+            ORDER BY u.pseudo ASC';
+    $stmt = $pdo->query($sql);
+    $byGame = [];
+    foreach ($stmt->fetchAll() as $row) {
+        $gid = (int) $row['game_id'];
+        if (!isset($byGame[$gid])) {
+            $byGame[$gid] = [];
+        }
+        $byGame[$gid][] = $row;
+    }
+
+    $result = [];
+    foreach ($byGame as $gid => $rows) {
+        $result[$gid] = group_vote_rows($rows);
+    }
+    return $result;
+}
+
+/**
+ * Récupère les votes groupés pour un seul jeu (pour api.php).
+ */
+function get_game_votes_grouped(PDO $pdo, int $gameId): array
+{
+    $stmt = $pdo->prepare(
+        'SELECT v.user_id, v.interested, v.owned, u.pseudo, u.avatar
+         FROM votes v
+         INNER JOIN users u ON u.id = v.user_id
+         WHERE v.game_id = :gid
+         ORDER BY u.pseudo ASC'
+    );
+    $stmt->execute([':gid' => $gameId]);
+    return group_vote_rows($stmt->fetchAll());
+}
+
+/**
+ * Génère le HTML d'une liste de votants dans une section.
+ */
+function render_voter_chips(array $voters, bool $showOwnedBadge = true): string
+{
+    $html = '<ul class="voter-list">';
+    foreach ($voters as $v) {
+        $html .= '<li class="voter-chip">';
+        $html .= render_avatar_html($v['avatar'], $v['pseudo'], 'avatar-xs');
+        $html .= '<span class="voter-name">' . e($v['pseudo']) . '</span>';
+        if ($showOwnedBadge && $v['owned']) {
+            $html .= '<span class="badge-owned" title="Possède le jeu">Possède</span>';
+        }
+        $html .= '</li>';
+    }
+    $html .= '</ul>';
+    return $html;
+}
+
+/**
+ * Génère le HTML complet de la colonne de gauche (qui a voté sur le jeu).
+ */
+function render_voters_html(array $votersData): string
+{
+    $interested = $votersData['interested'] ?? [];
+    $notInterested = $votersData['not_interested'] ?? [];
+    $ownedOnly = $votersData['owned_only'] ?? [];
+
+    if (empty($interested) && empty($notInterested) && empty($ownedOnly)) {
+        return '<p class="voters-empty">Aucun vote pour l\'instant.</p>';
+    }
+
+    $html = '';
+
+    if (!empty($interested)) {
+        $html .= '<div class="voter-group voter-group-yes">';
+        $html .= '<div class="voter-group-title">Intéressés (' . count($interested) . ')</div>';
+        $html .= render_voter_chips($interested, true);
+        $html .= '</div>';
+    }
+
+    if (!empty($notInterested)) {
+        $html .= '<div class="voter-group voter-group-no">';
+        $html .= '<div class="voter-group-title">Pas intéressés (' . count($notInterested) . ')</div>';
+        $html .= render_voter_chips($notInterested, true);
+        $html .= '</div>';
+    }
+
+    if (!empty($ownedOnly)) {
+        $html .= '<div class="voter-group voter-group-owned">';
+        $html .= '<div class="voter-group-title">Possèdent le jeu (' . count($ownedOnly) . ')</div>';
+        $html .= render_voter_chips($ownedOnly, false);
+        $html .= '</div>';
+    }
+
+    return $html;
+}
