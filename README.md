@@ -1,6 +1,6 @@
 # Games Ideas — Site de vote de jeux entre potes
 
-Application PHP + MySQL légère (thème clair / sombre) conçue pour l'hébergement universitaire `https://a-pedagoarles-mmi.aix.univ-amu.fr`.
+Application PHP + MySQL légère (thème clair / sombre) conçue pour l'hébergement universitaire AMU (PedaWeb).
 
 ## Fonctionnalités
 - **Mot de passe d'accès simple** (`planque` par défaut, modifiable dans `secret.php`).
@@ -12,16 +12,17 @@ Application PHP + MySQL légère (thème clair / sombre) conçue pour l'héberge
 - **28 jeux pré-remplis** dans `database.sql` (avec bannières Steam, descriptions en français et prix en euros).
 - **Ajout de nouveaux jeux** en bas de la liste avec upload d'image compressée (`800×450`) ou URL.
 
-## Installation sur `a-pedagoarles-mmi.aix.univ-amu.fr`
+## Installation sur PedaWeb (`*.pedaweb.univ-amu.fr`)
 
 1. **Importer la base de données dans phpMyAdmin** :
-   - Connecte-toi à phpMyAdmin et sélectionne ta base de données universitaire dans le menu de gauche.
+   - Connecte-toi à phpMyAdmin (`https://<ton-sous-domaine>.pedaweb.univ-amu.fr/phpmyadmin`) et sélectionne ta base de données dans le menu de gauche.
    - Ouvre l'onglet **Importer**, sélectionne `database.sql` puis clique sur **Exécuter**.
 
 2. **Configurer `secret.php`** :
-   - Ouvre `secret.php` (ou copie `secret.example.php` vers `secret.php`) et renseigne `DB_NAME`, `DB_USER` et `DB_PASS` avec tes identifiants MySQL AMU.
+   - Ouvre `secret.php` (ou copie `secret.example.php` vers `secret.php`) et renseigne `DB_HOST` (`mysql.pedaweb.univ-amu.fr`), `DB_NAME`, `DB_USER` et `DB_PASS` avec tes identifiants MySQL visibles depuis l'interface d'administration (`:10000`).
    - Le mot de passe d'accès au site (`SITE_PASSWORD`) est réglé sur `'planque'`.
 
-3. **Envoyer les fichiers sur le serveur** :
-   - Copie tout le dossier du projet via FTP/SFTP sur ton espace web universitaire.
-   - Vérifie que les dossiers `uploads/`, `uploads/avatars/` et `uploads/games/` ont les droits d'écriture (`chmod 755` ou `775` selon la configuration du serveur) afin que la compression et l'enregistrement des images fonctionnent.
+3. **Envoyer les fichiers sur le serveur (SFTP / FileZilla)** :
+   - Dans FileZilla (`Fichier > Gestionnaire de sites`), choisis le protocole **SFTP**, hôte `sftp.pedaweb.univ-amu.fr`, port `8012`, identifiant `sftp` (ou votre login selon la config PedaWeb) et mot de passe de l'espace Web.
+   - Envoie les fichiers dans le dossier `public_html` (ou passe par le gestionnaire de fichiers de l'interface `:10000` si le port `8012` est bloqué par un pare-feu).
+   - Vérifie que les dossiers `uploads/`, `uploads/avatars/` et `uploads/games/` ont les droits d'écriture (`chmod 755` ou `775`) afin que la compression et l'enregistrement des images fonctionnent.
