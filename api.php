@@ -48,6 +48,8 @@ if ($action === 'vote') {
     $interested = null;
     if ($rawInterested === '1' || $rawInterested === 1) {
         $interested = 1;
+    } elseif ($rawInterested === '2' || $rawInterested === 2) {
+        $interested = 2;
     } elseif ($rawInterested === '0' || $rawInterested === 0) {
         $interested = 0;
     }

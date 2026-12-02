@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS `games` (
 
 -- ----------------------------------------------------------------------------
 -- Table des votes (intérêt + possession du jeu)
--- interested : 1 = intéressé, 0 = pas intéressé, NULL = pas encore voté
+-- interested : 1 = intéressé, 2 = moyennement intéressé, 0 = pas intéressé, NULL = pas encore voté
 -- owned      : 0 = ne le possède pas, 1 = possède le jeu, 2 = via la famille Steam
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `votes` (

@@ -8,8 +8,9 @@ Application PHP + MySQL légère (thème clair / sombre) conçue pour l'héberge
 - **Disposition 3 colonnes** pour chaque jeu :
   - **À gauche** : qui dans le groupe a voté (_Intéressés_, _Pas intéressés_, _Possèdent / Famille_).
   - **Au centre** : image, titre, prix, description, tags (ajoutables/créables librement), lien Steam et boutons modifier / supprimer.
-  - **À droite** : vote en direct (**Intéressé**, **Pas intéressé**, **J'ai le jeu**, **Famille Steam**).
+  - **À droite** : vote en direct (**Intéressé**, **Moyennement intéressé**, **Pas intéressé**, **J'ai le jeu**, **Famille Steam**).
 - **Page Classement & filtres** (`classement.php`) : tri et filtrage selon les intérêts, la possession / famille Steam, les tags et les joueurs présents.
+- **Sélecteur intelligent** (`selecteur.php`) : sélection des joueurs présents dans le vocal (prise en compte automatique des tags min/max joueurs), choix des genres et roue de la fortune pondérée par les votes.
 - **28 jeux pré-remplis** dans `database.sql` (avec bannières Steam, descriptions en français et prix en euros).
 - **Ajout de nouveaux jeux** en bas de la liste avec upload d'image compressée (`800×450`) ou URL.
 

@@ -216,6 +216,7 @@
     function computeGameStats(game, scopeUsers) {
         var gameVotes = votesByGame[game.id] || {};
         var interested = [];
+        var maybe = [];
         var notInterested = [];
         var ownedDirect = [];
         var ownedFamily = [];
@@ -225,6 +226,8 @@
             var v = gameVotes[u.id] || { interested: null, owned: 0 };
             if (v.interested === 1) {
                 interested.push(u);
+            } else if (v.interested === 2) {
+                maybe.push(u);
             } else if (v.interested === 0) {
                 notInterested.push(u);
             }
@@ -241,16 +244,18 @@
 
         return {
             interested: interested,
+            maybe: maybe,
             notInterested: notInterested,
             ownedDirect: ownedDirect,
             ownedFamily: ownedFamily,
             accessAll: accessAll,
             interestedCount: interested.length,
+            maybeCount: maybe.length,
             notInterestedCount: notInterested.length,
             ownedDirectCount: ownedDirect.length,
             ownedFamilyCount: ownedFamily.length,
             accessCount: accessAll.length,
-            netScore: interested.length - notInterested.length,
+            netScore: (3 * interested.length) + maybe.length - (3 * notInterested.length),
             myInterested: myVote.interested,
             myOwned: myVote.owned
         };
@@ -345,6 +350,9 @@
                 return;
             }
             if (interestFilter === 'my_interested' && stats.myInterested !== 1) {
+                return;
+            }
+            if (interestFilter === 'my_maybe' && stats.myInterested !== 2) {
                 return;
             }
             if (interestFilter === 'my_not_interested' && stats.myInterested !== 0) {
@@ -536,6 +544,13 @@
             sYes.textContent = '👍 ' + st.interestedCount + ' intéressé' + (st.interestedCount > 1 ? 's' : '');
             statsRow.appendChild(sYes);
 
+            if (st.maybeCount > 0) {
+                var sMaybe = document.createElement('span');
+                sMaybe.className = 'stat-pill stat-maybe';
+                sMaybe.textContent = '🤔 ' + st.maybeCount + ' moyennement';
+                statsRow.appendChild(sMaybe);
+            }
+
             var sNo = document.createElement('span');
             sNo.className = 'stat-pill stat-no';
             sNo.textContent = '👎 ' + st.notInterestedCount + ' pas intéressé' + (st.notInterestedCount > 1 ? 's' : '');
@@ -558,10 +573,14 @@
             var votersWrap = document.createElement('div');
             votersWrap.className = 'rank-voters';
             var yesLine = buildMiniVotersLine('Intéressés', st.interested, false);
+            var maybeLine = buildMiniVotersLine('Moyennement', st.maybe, false);
             var noLine = buildMiniVotersLine('Pas intéressés', st.notInterested, false);
             var accLine = buildMiniVotersLine('Ont le jeu', st.accessAll, true);
             if (yesLine) {
                 votersWrap.appendChild(yesLine);
+            }
+            if (maybeLine) {
+                votersWrap.appendChild(maybeLine);
             }
             if (noLine) {
                 votersWrap.appendChild(noLine);

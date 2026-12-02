@@ -413,6 +413,7 @@ function group_vote_rows(array $rows): array
 {
     $grouped = [
         'interested'     => [],
+        'maybe'          => [],
         'not_interested' => [],
         'owned_only'     => [],
     ];
@@ -431,6 +432,8 @@ function group_vote_rows(array $rows): array
             }
         } elseif ((int) $row['interested'] === 1) {
             $grouped['interested'][] = $item;
+        } elseif ((int) $row['interested'] === 2) {
+            $grouped['maybe'][] = $item;
         } else {
             $grouped['not_interested'][] = $item;
         }
@@ -510,10 +513,11 @@ function render_voter_chips(array $voters, bool $showOwnedBadge = true): string
 function render_voters_html(array $votersData): string
 {
     $interested = $votersData['interested'] ?? [];
+    $maybe = $votersData['maybe'] ?? [];
     $notInterested = $votersData['not_interested'] ?? [];
     $ownedOnly = $votersData['owned_only'] ?? [];
 
-    if (empty($interested) && empty($notInterested) && empty($ownedOnly)) {
+    if (empty($interested) && empty($maybe) && empty($notInterested) && empty($ownedOnly)) {
         return '<p class="voters-empty">Aucun vote pour l\'instant.</p>';
     }
 
@@ -523,6 +527,13 @@ function render_voters_html(array $votersData): string
         $html .= '<div class="voter-group voter-group-yes">';
         $html .= '<div class="voter-group-title">Intéressés (' . count($interested) . ')</div>';
         $html .= render_voter_chips($interested, true);
+        $html .= '</div>';
+    }
+
+    if (!empty($maybe)) {
+        $html .= '<div class="voter-group voter-group-maybe">';
+        $html .= '<div class="voter-group-title">Moyennement intéressés (' . count($maybe) . ')</div>';
+        $html .= render_voter_chips($maybe, true);
         $html .= '</div>';
     }
 

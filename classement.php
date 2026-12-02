@@ -133,6 +133,7 @@ $rankingData = [
             <nav class="topbar-nav" aria-label="Navigation principale">
                 <a href="index.php" class="nav-link">Liste &amp; votes</a>
                 <a href="classement.php" class="nav-link is-active">Classement &amp; filtres</a>
+                <a href="selecteur.php" class="nav-link">Sélecteur intelligent</a>
             </nav>
 
             <div class="topbar-actions">
@@ -197,6 +198,7 @@ $rankingData = [
                         <option value="all_selected_interested">Tout le monde est intéressé</option>
                         <option value="no_not_interested">Aucun « Pas intéressé »</option>
                         <option value="my_interested">Ceux qui m'intéressent</option>
+                        <option value="my_maybe">Ceux qui m'intéressent moyennement</option>
                         <option value="my_not_interested">Ceux qui ne m'intéressent pas</option>
                         <option value="my_unvoted">Où je n'ai pas encore voté</option>
                     </select>

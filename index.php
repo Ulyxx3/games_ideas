@@ -385,6 +385,7 @@ if ($siteUnlocked) {
             <nav class="topbar-nav" aria-label="Navigation principale">
                 <a href="index.php" class="nav-link is-active">Liste &amp; votes</a>
                 <a href="classement.php" class="nav-link">Classement &amp; filtres</a>
+                <a href="selecteur.php" class="nav-link">Sélecteur intelligent</a>
             </nav>
 
             <div class="topbar-actions">
@@ -421,7 +422,11 @@ if ($siteUnlocked) {
                 <h1>Liste des jeux</h1>
                 <p class="muted">À gauche les votes du groupe, au centre la fiche du jeu, à droite ton vote.</p>
             </div>
-            <a href="#add-game" class="btn btn-primary">+ Ajouter un jeu</a>
+            <div class="page-intro-actions">
+                <button type="button" class="btn btn-ghost btn-sm" id="reapplyHideVotedBtn" hidden>Masquer les nouveaux votés</button>
+                <button type="button" class="btn btn-secondary" id="toggleHideVotedBtn" aria-pressed="false">👁️ Masquer déjà votés</button>
+                <a href="#add-game" class="btn btn-primary">+ Ajouter un jeu</a>
+            </div>
         </div>
 
         <section class="games-list" aria-label="Liste des jeux">
@@ -509,6 +514,13 @@ if ($siteUnlocked) {
                         </button>
 
                         <button type="button"
+                                class="vote-btn vote-btn-maybe <?= $myInterested === 2 ? 'is-active' : '' ?>"
+                                data-vote-interest="2"
+                                aria-pressed="<?= $myInterested === 2 ? 'true' : 'false' ?>">
+                            🤔 Moyennement intéressé
+                        </button>
+
+                        <button type="button"
                                 class="vote-btn vote-btn-no <?= $myInterested === 0 ? 'is-active' : '' ?>"
                                 data-vote-interest="0"
                                 aria-pressed="<?= $myInterested === 0 ? 'true' : 'false' ?>">
@@ -534,6 +546,11 @@ if ($siteUnlocked) {
                 </article>
             <?php endforeach; ?>
         </section>
+
+        <div class="panel empty-voted-state" id="allVotedNotice" hidden>
+            <p>🎉 Tu as déjà voté sur tous les jeux !</p>
+            <button type="button" class="btn btn-secondary btn-sm" id="showAllGamesBtn">Tout réafficher</button>
+        </div>
 
         <!-- Fin de liste : Ajouter un jeu -->
         <section class="panel add-game-section" id="add-game">

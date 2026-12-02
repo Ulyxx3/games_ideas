@@ -156,6 +156,7 @@
         controlsEl.dataset.owned = String(owned);
 
         var btnYes = controlsEl.querySelector('[data-vote-interest="1"]');
+        var btnMaybe = controlsEl.querySelector('[data-vote-interest="2"]');
         var btnNo = controlsEl.querySelector('[data-vote-interest="0"]');
         var btnOwned = controlsEl.querySelector('[data-vote-owned="1"]');
         var btnFamily = controlsEl.querySelector('[data-vote-owned="2"]');
@@ -164,6 +165,11 @@
             var yesActive = interested === 1;
             btnYes.classList.toggle('is-active', yesActive);
             btnYes.setAttribute('aria-pressed', yesActive ? 'true' : 'false');
+        }
+        if (btnMaybe) {
+            var maybeActive = interested === 2;
+            btnMaybe.classList.toggle('is-active', maybeActive);
+            btnMaybe.setAttribute('aria-pressed', maybeActive ? 'true' : 'false');
         }
         if (btnNo) {
             var noActive = interested === 0;
@@ -210,6 +216,13 @@
                 votersPanel.innerHTML = data.voters_html;
                 votersPanel.querySelectorAll('img.avatar').forEach(attachAvatarFallback);
             }
+
+            var gameRow = controlsEl.closest('.game-row');
+            if (gameRow && hideVotedActive) {
+                gameRow.classList.toggle('is-just-voted', data.interested !== null);
+            }
+            syncHideVotedControls();
+
             if (statusEl) {
                 statusEl.textContent = 'Enregistré';
                 setTimeout(function () {
@@ -223,6 +236,85 @@
                 statusEl.classList.add('is-error');
                 statusEl.textContent = err.message || 'Erreur réseau.';
             }
+        });
+    }
+
+    // -------------------------------------------------------------------------
+    // Filtrer les jeux déjà votés (Intéressé / Moyennement / Pas intéressé)
+    // -------------------------------------------------------------------------
+    var toggleHideVotedBtn = document.getElementById('toggleHideVotedBtn');
+    var reapplyHideVotedBtn = document.getElementById('reapplyHideVotedBtn');
+    var allVotedNotice = document.getElementById('allVotedNotice');
+    var showAllGamesBtn = document.getElementById('showAllGamesBtn');
+    var hideVotedActive = false;
+
+    function countUnvotedGames() {
+        var count = 0;
+        document.querySelectorAll('.game-row .vote-controls').forEach(function (ctrl) {
+            if (ctrl.dataset.interested === '') {
+                count++;
+            }
+        });
+        return count;
+    }
+
+    function syncHideVotedControls() {
+        if (!toggleHideVotedBtn) {
+            return;
+        }
+        var unvoted = countUnvotedGames();
+        toggleHideVotedBtn.classList.toggle('is-active', hideVotedActive);
+        toggleHideVotedBtn.setAttribute('aria-pressed', hideVotedActive ? 'true' : 'false');
+
+        if (hideVotedActive) {
+            toggleHideVotedBtn.textContent = '✓ Non votés uniquement (' + unvoted + ')';
+        } else {
+            toggleHideVotedBtn.textContent = '👁️ Masquer déjà votés (' + unvoted + ' restant' + (unvoted > 1 ? 's' : '') + ')';
+        }
+
+        if (reapplyHideVotedBtn) {
+            var justVotedVisible = document.querySelectorAll('.game-row.is-just-voted:not([hidden])').length;
+            reapplyHideVotedBtn.hidden = !hideVotedActive || justVotedVisible === 0;
+        }
+
+        if (allVotedNotice) {
+            var visibleRows = document.querySelectorAll('.game-row:not([hidden])').length;
+            allVotedNotice.hidden = !(hideVotedActive && visibleRows === 0);
+        }
+    }
+
+    function applyHideVotedFilter() {
+        document.querySelectorAll('.game-row').forEach(function (row) {
+            row.classList.remove('is-just-voted');
+            if (!hideVotedActive) {
+                row.hidden = false;
+                return;
+            }
+            var ctrl = row.querySelector('.vote-controls');
+            var hasInterestVote = ctrl && ctrl.dataset.interested !== '';
+            row.hidden = !!hasInterestVote;
+        });
+        syncHideVotedControls();
+    }
+
+    if (toggleHideVotedBtn) {
+        toggleHideVotedBtn.addEventListener('click', function () {
+            hideVotedActive = !hideVotedActive;
+            applyHideVotedFilter();
+        });
+        syncHideVotedControls();
+    }
+
+    if (reapplyHideVotedBtn) {
+        reapplyHideVotedBtn.addEventListener('click', function () {
+            applyHideVotedFilter();
+        });
+    }
+
+    if (showAllGamesBtn) {
+        showAllGamesBtn.addEventListener('click', function () {
+            hideVotedActive = false;
+            applyHideVotedFilter();
         });
     }
 
@@ -1016,6 +1108,7 @@
                     var remaining = document.querySelectorAll('.game-row').length;
                     countEl.textContent = remaining + (remaining > 1 ? ' jeux' : ' jeu');
                 }
+                syncHideVotedControls();
             }).catch(function (err) {
                 window.alert(err.message);
             });
