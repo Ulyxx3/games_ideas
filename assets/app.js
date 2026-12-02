@@ -258,7 +258,7 @@
     });
 
     // -------------------------------------------------------------------------
-    // Fermeture des modales
+    // Fermeture des modales & confirmation anti-missclick
     // -------------------------------------------------------------------------
     document.querySelectorAll('[data-close-modal]').forEach(function (btn) {
         btn.addEventListener('click', function () {
@@ -269,6 +269,56 @@
             }
         });
     });
+
+    var confirmModal = document.getElementById('confirmModal');
+    var confirmModalMessage = document.getElementById('confirmModalMessage');
+    var confirmCancelBtn = document.getElementById('confirmCancelBtn');
+    var confirmCloseBtn = document.getElementById('confirmCloseBtn');
+    var confirmOkBtn = document.getElementById('confirmOkBtn');
+
+    function askConfirm(message, confirmLabel) {
+        if (!confirmModal || !confirmModalMessage || !confirmOkBtn || !confirmCancelBtn || typeof confirmModal.showModal !== 'function') {
+            return Promise.resolve(window.confirm(message));
+        }
+        return new Promise(function (resolve) {
+            confirmModalMessage.textContent = message;
+            confirmOkBtn.textContent = confirmLabel || 'Supprimer';
+
+            function cleanup(result) {
+                confirmOkBtn.removeEventListener('click', onConfirm);
+                confirmCancelBtn.removeEventListener('click', onCancel);
+                if (confirmCloseBtn) {
+                    confirmCloseBtn.removeEventListener('click', onCancel);
+                }
+                confirmModal.removeEventListener('cancel', onEscape);
+                if (confirmModal.open) {
+                    confirmModal.close();
+                }
+                resolve(result);
+            }
+
+            function onConfirm() {
+                cleanup(true);
+            }
+            function onCancel() {
+                cleanup(false);
+            }
+            function onEscape(ev) {
+                ev.preventDefault();
+                cleanup(false);
+            }
+
+            confirmOkBtn.addEventListener('click', onConfirm);
+            confirmCancelBtn.addEventListener('click', onCancel);
+            if (confirmCloseBtn) {
+                confirmCloseBtn.addEventListener('click', onCancel);
+            }
+            confirmModal.addEventListener('cancel', onEscape);
+
+            confirmModal.showModal();
+            confirmCancelBtn.focus();
+        });
+    }
 
     // -------------------------------------------------------------------------
     // Modal : Mon profil (modifier pseudo et photo de profil)
@@ -420,13 +470,32 @@
     var allTags = Array.isArray(window.__ALL_TAGS__) ? window.__ALL_TAGS__ : [];
     var gameTagsModal = document.getElementById('gameTagsModal');
     var gameTagsModalTitle = document.getElementById('gameTagsModalTitle');
+    var gameTagsActiveStrip = document.getElementById('gameTagsActiveStrip');
     var gameTagsModalList = document.getElementById('gameTagsModalList');
     var quickCreateTagForm = document.getElementById('quickCreateTagForm');
     var tagModalGameId = document.getElementById('tagModalGameId');
     var quickTagNameInput = document.getElementById('quickTagNameInput');
+    var quickTagSubmitBtn = document.getElementById('quickTagSubmitBtn');
+    var toggleTagDeleteModeBtn = document.getElementById('toggleTagDeleteModeBtn');
     var tagModalFeedback = document.getElementById('tagModalFeedback');
     var addGameTagsList = document.getElementById('addGameTagsList');
+    var addGameTagSearch = document.getElementById('addGameTagSearch');
+    var addGameTagsCount = document.getElementById('addGameTagsCount');
     var editGameTagsList = document.getElementById('editGameTagsList');
+    var editGameTagSearch = document.getElementById('editGameTagSearch');
+    var editGameTagsCount = document.getElementById('editGameTagsCount');
+
+    var tagDeleteMode = false;
+    var modalGameId = 0;
+    var modalActiveTagIds = [];
+
+    function normalizeSearch(str) {
+        var s = String(str || '').toLowerCase().trim();
+        if (typeof s.normalize === 'function') {
+            s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        }
+        return s;
+    }
 
     function parseTagIds(str) {
         if (!str) {
@@ -439,7 +508,26 @@
         });
     }
 
-    function renderTagCheckboxes(containerEl, selectedIds) {
+    function updateSelectedCount(containerEl, countEl) {
+        if (!containerEl || !countEl) {
+            return;
+        }
+        var count = containerEl.querySelectorAll('input[type="checkbox"]:checked').length;
+        countEl.textContent = count > 0 ? '(' + count + ' sélectionné' + (count > 1 ? 's' : '') + ')' : '';
+    }
+
+    function filterCheckboxList(containerEl, query) {
+        if (!containerEl) {
+            return;
+        }
+        var q = normalizeSearch(query);
+        containerEl.querySelectorAll('.tag-check').forEach(function (lbl) {
+            var match = q === '' || normalizeSearch(lbl.textContent).indexOf(q) !== -1;
+            lbl.hidden = !match;
+        });
+    }
+
+    function renderTagCheckboxes(containerEl, selectedIds, searchInputEl, countEl) {
         if (!containerEl) {
             return;
         }
@@ -454,6 +542,7 @@
             empty.className = 'muted';
             empty.textContent = 'Aucun tag pour l\'instant — crée-en ci-dessous.';
             containerEl.appendChild(empty);
+            updateSelectedCount(containerEl, countEl);
             return;
         }
 
@@ -471,6 +560,11 @@
             lbl.appendChild(sp);
             containerEl.appendChild(lbl);
         });
+
+        if (searchInputEl) {
+            filterCheckboxList(containerEl, searchInputEl.value);
+        }
+        updateSelectedCount(containerEl, countEl);
     }
 
     function refreshAddGameTagsList() {
@@ -481,7 +575,29 @@
         addGameTagsList.querySelectorAll('input[type="checkbox"]:checked').forEach(function (cb) {
             checked.push(Number(cb.value));
         });
-        renderTagCheckboxes(addGameTagsList, checked);
+        renderTagCheckboxes(addGameTagsList, checked, addGameTagSearch, addGameTagsCount);
+    }
+
+    if (addGameTagSearch && addGameTagsList) {
+        addGameTagSearch.addEventListener('input', function () {
+            filterCheckboxList(addGameTagsList, addGameTagSearch.value);
+        });
+    }
+    if (addGameTagsList) {
+        addGameTagsList.addEventListener('change', function () {
+            updateSelectedCount(addGameTagsList, addGameTagsCount);
+        });
+        updateSelectedCount(addGameTagsList, addGameTagsCount);
+    }
+    if (editGameTagSearch && editGameTagsList) {
+        editGameTagSearch.addEventListener('input', function () {
+            filterCheckboxList(editGameTagsList, editGameTagSearch.value);
+        });
+    }
+    if (editGameTagsList) {
+        editGameTagsList.addEventListener('change', function () {
+            updateSelectedCount(editGameTagsList, editGameTagsCount);
+        });
     }
 
     function updateGameTagsDOM(gameId, tagsHtml, tagIds) {
@@ -499,52 +615,200 @@
         }
     }
 
+    function removeTagFromAllCardsDOM(tagId) {
+        var targetId = Number(tagId);
+        document.querySelectorAll('.js-remove-game-tag[data-tag-id="' + targetId + '"]').forEach(function (btn) {
+            var pill = btn.closest('.tag-pill');
+            if (pill) {
+                pill.remove();
+            }
+        });
+        document.querySelectorAll('.js-open-tag-modal, .js-edit-game').forEach(function (btn) {
+            var updated = parseTagIds(btn.dataset.tagIds).filter(function (id) {
+                return id !== targetId;
+            });
+            btn.dataset.tagIds = updated.join(',');
+        });
+    }
+
+    function syncDeleteModeButton() {
+        if (!toggleTagDeleteModeBtn) {
+            return;
+        }
+        toggleTagDeleteModeBtn.classList.toggle('is-active', tagDeleteMode);
+        toggleTagDeleteModeBtn.textContent = tagDeleteMode ? '✓ Terminer la suppression' : '🗑️ Supprimer des tags';
+    }
+
+    function toggleTagOnModalGame(gameId, tagId, attach) {
+        var fd = new FormData();
+        fd.append('action', 'toggle_game_tag');
+        fd.append('game_id', String(gameId));
+        fd.append('tag_id', String(tagId));
+        fd.append('attach', attach ? '1' : '0');
+        postApi(fd).then(function (data) {
+            if (!data.ok) {
+                throw new Error(data.error || 'Erreur lors de la mise à jour du tag.');
+            }
+            var newIds = (data.game_tags || []).map(function (gt) { return Number(gt.id); });
+            updateGameTagsDOM(gameId, data.game_tags_html, newIds);
+            renderTagModalPills(gameId, newIds);
+        }).catch(function (err) {
+            if (tagModalFeedback) {
+                tagModalFeedback.className = 'modal-feedback is-error';
+                tagModalFeedback.textContent = err.message;
+            }
+        });
+    }
+
     function renderTagModalPills(gameId, activeTagIds) {
+        modalGameId = gameId;
+        modalActiveTagIds = Array.isArray(activeTagIds) ? activeTagIds.slice() : [];
+
+        var activeSet = {};
+        modalActiveTagIds.forEach(function (id) {
+            activeSet[id] = true;
+        });
+
+        if (gameTagsActiveStrip) {
+            gameTagsActiveStrip.innerHTML = '';
+            var activeList = allTags.filter(function (t) { return !!activeSet[t.id]; });
+            if (activeList.length === 0) {
+                var noneEl = document.createElement('span');
+                noneEl.className = 'muted';
+                noneEl.textContent = 'Aucun tag sur ce jeu.';
+                gameTagsActiveStrip.appendChild(noneEl);
+            } else {
+                activeList.forEach(function (t) {
+                    var chip = document.createElement('button');
+                    chip.type = 'button';
+                    chip.className = 'tag-toggle-pill is-active';
+                    chip.title = 'Cliquer pour retirer de ce jeu';
+                    chip.textContent = t.name + ' ×';
+                    chip.addEventListener('click', function () {
+                        toggleTagOnModalGame(gameId, t.id, false);
+                    });
+                    gameTagsActiveStrip.appendChild(chip);
+                });
+            }
+        }
+
         if (!gameTagsModalList) {
             return;
         }
-        var activeSet = {};
-        activeTagIds.forEach(function (id) {
-            activeSet[id] = true;
-        });
+
+        var rawQuery = quickTagNameInput ? quickTagNameInput.value : '';
+        var q = normalizeSearch(rawQuery);
+        var exactExists = q !== '' && allTags.some(function (t) { return normalizeSearch(t.name) === q; });
+
+        if (quickTagSubmitBtn) {
+            quickTagSubmitBtn.textContent = exactExists ? 'Appliquer' : '+ Créer';
+        }
 
         gameTagsModalList.innerHTML = '';
         if (allTags.length === 0) {
             var empty = document.createElement('span');
             empty.className = 'muted';
-            empty.textContent = 'Aucun tag existant. Crée le premier juste en dessous !';
+            empty.textContent = 'Aucun tag existant. Tape un nom au-dessus pour en créer un !';
             gameTagsModalList.appendChild(empty);
             return;
         }
 
-        allTags.forEach(function (t) {
+        var filtered = q === ''
+            ? allTags
+            : allTags.filter(function (t) { return normalizeSearch(t.name).indexOf(q) !== -1; });
+
+        if (filtered.length === 0) {
+            var noRes = document.createElement('span');
+            noRes.className = 'muted';
+            noRes.textContent = 'Aucun tag trouvé — clique sur « + Créer » pour l\'ajouter.';
+            gameTagsModalList.appendChild(noRes);
+            return;
+        }
+
+        filtered.forEach(function (t) {
             var isOn = !!activeSet[t.id];
+
             var btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'tag-toggle-pill' + (isOn ? ' is-active' : '');
             btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
-            btn.textContent = (isOn ? '✓ ' : '+ ') + t.name;
+            btn.textContent = (isOn ? '✓ ' : '') + t.name;
             btn.addEventListener('click', function () {
-                var fd = new FormData();
-                fd.append('action', 'toggle_game_tag');
-                fd.append('game_id', String(gameId));
-                fd.append('tag_id', String(t.id));
-                fd.append('attach', isOn ? '0' : '1');
-                postApi(fd).then(function (data) {
-                    if (!data.ok) {
-                        throw new Error(data.error || 'Erreur lors de la mise à jour du tag.');
+                toggleTagOnModalGame(gameId, t.id, !isOn);
+            });
+
+            if (!tagDeleteMode) {
+                gameTagsModalList.appendChild(btn);
+                return;
+            }
+
+            var wrap = document.createElement('span');
+            wrap.className = 'tag-modal-item';
+
+            var delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'tag-delete-global';
+            delBtn.title = 'Supprimer ce tag définitivement';
+            delBtn.setAttribute('aria-label', 'Supprimer le tag ' + t.name);
+            delBtn.textContent = '🗑️';
+            delBtn.addEventListener('click', function () {
+                askConfirm(
+                    'Voulez-vous vraiment supprimer définitivement le tag « ' + t.name + ' » de tous les jeux ? Cette action est irréversible.',
+                    'Oui, supprimer'
+                ).then(function (confirmed) {
+                    if (!confirmed) {
+                        return;
                     }
-                    var newIds = (data.game_tags || []).map(function (gt) { return Number(gt.id); });
-                    updateGameTagsDOM(gameId, data.game_tags_html, newIds);
-                    renderTagModalPills(gameId, newIds);
-                }).catch(function (err) {
-                    if (tagModalFeedback) {
-                        tagModalFeedback.className = 'modal-feedback is-error';
-                        tagModalFeedback.textContent = err.message;
-                    }
+                    var fd = new FormData();
+                    fd.append('action', 'delete_tag');
+                    fd.append('tag_id', String(t.id));
+                    postApi(fd).then(function (data) {
+                        if (!data.ok) {
+                            throw new Error(data.error || 'Impossible de supprimer ce tag.');
+                        }
+                        if (Array.isArray(data.all_tags)) {
+                            allTags = data.all_tags;
+                            refreshAddGameTagsList();
+                        }
+                        removeTagFromAllCardsDOM(t.id);
+                        var remainingActive = modalActiveTagIds.filter(function (id) {
+                            return Number(id) !== Number(t.id);
+                        });
+                        renderTagModalPills(gameId, remainingActive);
+                        if (tagModalFeedback) {
+                            tagModalFeedback.className = 'modal-feedback is-success';
+                            tagModalFeedback.textContent = 'Tag « ' + t.name + ' » supprimé.';
+                        }
+                    }).catch(function (err) {
+                        if (tagModalFeedback) {
+                            tagModalFeedback.className = 'modal-feedback is-error';
+                            tagModalFeedback.textContent = err.message;
+                        }
+                    });
                 });
             });
-            gameTagsModalList.appendChild(btn);
+
+            wrap.appendChild(btn);
+            wrap.appendChild(delBtn);
+            gameTagsModalList.appendChild(wrap);
+        });
+    }
+
+    if (quickTagNameInput) {
+        quickTagNameInput.addEventListener('input', function () {
+            if (modalGameId > 0) {
+                renderTagModalPills(modalGameId, modalActiveTagIds);
+            }
+        });
+    }
+
+    if (toggleTagDeleteModeBtn) {
+        toggleTagDeleteModeBtn.addEventListener('click', function () {
+            tagDeleteMode = !tagDeleteMode;
+            syncDeleteModeButton();
+            if (modalGameId > 0) {
+                renderTagModalPills(modalGameId, modalActiveTagIds);
+            }
         });
     }
 
@@ -579,6 +843,13 @@
             var gid = Number(tagModalGameId ? tagModalGameId.value : 0);
             var tagName = quickTagNameInput ? quickTagNameInput.value.trim() : '';
             if (!tagName) {
+                if (tagModalFeedback) {
+                    tagModalFeedback.className = 'modal-feedback is-error';
+                    tagModalFeedback.textContent = 'Tape un nom de tag avant de cliquer sur Créer.';
+                }
+                if (quickTagNameInput) {
+                    quickTagNameInput.focus();
+                }
                 return;
             }
             var fd = new FormData();
@@ -591,6 +862,9 @@
                 if (!data.ok) {
                     throw new Error(data.error || 'Impossible de créer ce tag.');
                 }
+                if (quickTagNameInput) {
+                    quickTagNameInput.value = '';
+                }
                 if (Array.isArray(data.all_tags)) {
                     allTags = data.all_tags;
                     refreshAddGameTagsList();
@@ -599,9 +873,6 @@
                     var newIds = data.game_tags.map(function (gt) { return Number(gt.id); });
                     updateGameTagsDOM(gid, data.game_tags_html, newIds);
                     renderTagModalPills(gid, newIds);
-                }
-                if (quickTagNameInput) {
-                    quickTagNameInput.value = '';
                 }
                 if (tagModalFeedback) {
                     tagModalFeedback.className = 'modal-feedback is-success';
@@ -628,19 +899,31 @@
         if (removeTagBtn) {
             var rgid = Number(removeTagBtn.dataset.gameId);
             var rtid = Number(removeTagBtn.dataset.tagId);
-            var rfd = new FormData();
-            rfd.append('action', 'toggle_game_tag');
-            rfd.append('game_id', String(rgid));
-            rfd.append('tag_id', String(rtid));
-            rfd.append('attach', '0');
-            postApi(rfd).then(function (data) {
-                if (!data.ok) {
-                    throw new Error(data.error || 'Suppression du tag impossible.');
+            var pillEl = removeTagBtn.closest('.tag-pill');
+            var tagNameNode = pillEl ? pillEl.querySelector('.tag-name') : null;
+            var tagLabel = tagNameNode ? tagNameNode.textContent : 'ce tag';
+
+            askConfirm(
+                'Voulez-vous vraiment retirer le tag « ' + tagLabel + ' » de ce jeu ?',
+                'Retirer'
+            ).then(function (confirmed) {
+                if (!confirmed) {
+                    return;
                 }
-                var newIds = (data.game_tags || []).map(function (gt) { return Number(gt.id); });
-                updateGameTagsDOM(rgid, data.game_tags_html, newIds);
-            }).catch(function (err) {
-                window.alert(err.message);
+                var rfd = new FormData();
+                rfd.append('action', 'toggle_game_tag');
+                rfd.append('game_id', String(rgid));
+                rfd.append('tag_id', String(rtid));
+                rfd.append('attach', '0');
+                postApi(rfd).then(function (data) {
+                    if (!data.ok) {
+                        throw new Error(data.error || 'Suppression du tag impossible.');
+                    }
+                    var newIds = (data.game_tags || []).map(function (gt) { return Number(gt.id); });
+                    updateGameTagsDOM(rgid, data.game_tags_html, newIds);
+                }).catch(function (err) {
+                    window.alert(err.message);
+                });
             });
             return;
         }
@@ -664,6 +947,8 @@
                 tagModalFeedback.textContent = '';
                 tagModalFeedback.className = 'modal-feedback';
             }
+            tagDeleteMode = false;
+            syncDeleteModeButton();
             renderTagModalPills(tgid, initialTagIds);
             gameTagsModal.showModal();
             syncTagsFromServer(tgid, function (freshIds) {
@@ -685,7 +970,10 @@
             if (storeUrlField) {
                 storeUrlField.value = editBtn.dataset.storeUrl || '';
             }
-            renderTagCheckboxes(editGameTagsList, editInitialTagIds);
+            if (editGameTagSearch) {
+                editGameTagSearch.value = '';
+            }
+            renderTagCheckboxes(editGameTagsList, editInitialTagIds, editGameTagSearch, editGameTagsCount);
             var newTagsField = document.getElementById('editGameNewTags');
             if (newTagsField) {
                 newTagsField.value = '';
@@ -700,7 +988,7 @@
             }
             editGameModal.showModal();
             syncTagsFromServer(editGid, function (freshIds) {
-                renderTagCheckboxes(editGameTagsList, freshIds !== null ? freshIds : editInitialTagIds);
+                renderTagCheckboxes(editGameTagsList, freshIds !== null ? freshIds : editInitialTagIds, editGameTagSearch, editGameTagsCount);
             });
             return;
         }

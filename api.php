@@ -247,6 +247,31 @@ if ($action === 'toggle_game_tag') {
     ]);
 }
 
+if ($action === 'delete_tag') {
+    ensure_tags_tables($pdo);
+
+    $tagId = isset($_POST['tag_id']) ? (int) $_POST['tag_id'] : 0;
+    if ($tagId <= 0) {
+        json_response(['ok' => false, 'error' => 'Tag invalide.'], 400);
+    }
+
+    $checkTag = $pdo->prepare('SELECT id, name FROM tags WHERE id = :id');
+    $checkTag->execute([':id' => $tagId]);
+    $tag = $checkTag->fetch();
+    if (!$tag) {
+        json_response(['ok' => false, 'error' => 'Tag introuvable.'], 404);
+    }
+
+    $del = $pdo->prepare('DELETE FROM tags WHERE id = :id');
+    $del->execute([':id' => $tagId]);
+
+    json_response([
+        'ok'       => true,
+        'tag_id'   => $tagId,
+        'all_tags' => get_all_tags($pdo),
+    ]);
+}
+
 if ($action === 'edit_game') {
     ensure_store_url_column($pdo);
     ensure_tags_tables($pdo);

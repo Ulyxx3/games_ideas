@@ -567,8 +567,11 @@ if ($siteUnlocked) {
                 </label>
 
                 <div class="field">
-                    <span>Tags existants</span>
-                    <div class="tag-selector" id="addGameTagsList">
+                    <div class="tag-field-head">
+                        <span>Tags existants <span class="tag-selected-count" id="addGameTagsCount"></span></span>
+                        <input type="search" class="tag-search-input" id="addGameTagSearch" placeholder="Filtrer les tags...">
+                    </div>
+                    <div class="tag-selector tag-selector-box" id="addGameTagsList">
                         <?php if (!empty($allTags)): ?>
                             <?php foreach ($allTags as $tag): ?>
                                 <label class="tag-check">
@@ -659,23 +662,29 @@ if ($siteUnlocked) {
 
             <div class="stack-form">
                 <div class="field">
-                    <span>Cliquer sur un tag pour l'ajouter ou le retirer</span>
-                    <div class="tag-selector" id="gameTagsModalList"></div>
+                    <span>Sur ce jeu</span>
+                    <div class="tag-active-strip" id="gameTagsActiveStrip"></div>
                 </div>
 
                 <form id="quickCreateTagForm" class="stack-form">
                     <input type="hidden" id="tagModalGameId" value="">
                     <label class="field">
-                        <span>Tag manquant ? Créer et ajouter à ce jeu</span>
+                        <span>Rechercher ou créer un tag</span>
                         <div class="inline-input-row">
-                            <input type="text" id="quickTagNameInput" maxlength="40" placeholder="Ex : Coop, Horreur..." required>
-                            <button type="submit" class="btn btn-primary">Ajouter</button>
+                            <input type="search" id="quickTagNameInput" maxlength="40" placeholder="Filtrer ou taper un nouveau tag..." autocomplete="off">
+                            <button type="submit" class="btn btn-primary" id="quickTagSubmitBtn">+ Créer</button>
                         </div>
                     </label>
                     <div class="modal-feedback" id="tagModalFeedback"></div>
                 </form>
 
-                <div class="modal-actions">
+                <div class="field">
+                    <span>Tous les tags (cliquer pour ajouter / retirer)</span>
+                    <div class="tag-selector tag-selector-box" id="gameTagsModalList"></div>
+                </div>
+
+                <div class="modal-actions modal-actions-split">
+                    <button type="button" class="btn btn-ghost btn-sm btn-delete-mode" id="toggleTagDeleteModeBtn">🗑️ Supprimer des tags</button>
                     <button type="button" class="btn btn-ghost" data-close-modal="gameTagsModal">Fermer</button>
                 </div>
             </div>
@@ -716,8 +725,11 @@ if ($siteUnlocked) {
                 </label>
 
                 <div class="field">
-                    <span>Tags</span>
-                    <div class="tag-selector" id="editGameTagsList">
+                    <div class="tag-field-head">
+                        <span>Tags <span class="tag-selected-count" id="editGameTagsCount"></span></span>
+                        <input type="search" class="tag-search-input" id="editGameTagSearch" placeholder="Filtrer les tags...">
+                    </div>
+                    <div class="tag-selector tag-selector-box" id="editGameTagsList">
                         <?php if (!empty($allTags)): ?>
                             <?php foreach ($allTags as $tag): ?>
                                 <label class="tag-check">
@@ -753,6 +765,21 @@ if ($siteUnlocked) {
                     <button type="submit" class="btn btn-primary">Enregistrer</button>
                 </div>
             </form>
+        </div>
+    </dialog>
+
+    <!-- Modal : Confirmation anti-missclick -->
+    <dialog class="modal modal-confirm" id="confirmModal">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h3>⚠️ Attention</h3>
+                <button type="button" class="btn-icon" id="confirmCloseBtn" aria-label="Fermer">✕</button>
+            </div>
+            <p class="confirm-warning-box" id="confirmModalMessage"></p>
+            <div class="modal-actions">
+                <button type="button" class="btn btn-ghost" id="confirmCancelBtn">Annuler</button>
+                <button type="button" class="btn btn-danger" id="confirmOkBtn">Supprimer</button>
+            </div>
         </div>
     </dialog>
     <script>

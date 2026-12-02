@@ -49,6 +49,7 @@
     var playerFilterList = document.getElementById('playerFilterList');
     var clearPlayersBtn = document.getElementById('clearPlayersBtn');
     var tagFilterList = document.getElementById('tagFilterList');
+    var tagFilterSearch = document.getElementById('tagFilterSearch');
     var tagModeAllEl = document.getElementById('tagModeAll');
     var clearTagsBtn = document.getElementById('clearTagsBtn');
     var resetFiltersBtn = document.getElementById('resetFiltersBtn');
@@ -128,11 +129,21 @@
         }
     }
 
+    function normalizeSearch(str) {
+        var s = String(str || '').toLowerCase().trim();
+        if (typeof s.normalize === 'function') {
+            s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        }
+        return s;
+    }
+
     function renderTagFilters() {
         if (!tagFilterList) {
             return;
         }
         tagFilterList.innerHTML = '';
+
+        var tagQuery = tagFilterSearch ? normalizeSearch(tagFilterSearch.value) : '';
 
         var untaggedBtn = document.createElement('button');
         untaggedBtn.type = 'button';
@@ -155,8 +166,13 @@
             note.textContent = 'Aucun tag créé pour le moment (ajoute-en depuis la liste des jeux).';
             tagFilterList.appendChild(note);
         } else {
+            var visibleCount = 0;
             tags.forEach(function (t) {
                 var active = !!selectedTagIds[t.id];
+                if (!active && tagQuery !== '' && normalizeSearch(t.name).indexOf(tagQuery) === -1) {
+                    return;
+                }
+                visibleCount++;
                 var btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = 'chip-filter-btn' + (active ? ' is-active' : '');
@@ -174,6 +190,12 @@
                 });
                 tagFilterList.appendChild(btn);
             });
+            if (visibleCount === 0 && tagQuery !== '') {
+                var noMatch = document.createElement('span');
+                noMatch.className = 'muted';
+                noMatch.textContent = 'Aucun tag ne correspond.';
+                tagFilterList.appendChild(noMatch);
+            }
         }
 
         if (clearTagsBtn) {
@@ -574,6 +596,9 @@
     if (tagModeAllEl) {
         tagModeAllEl.addEventListener('change', applyFiltersAndRender);
     }
+    if (tagFilterSearch) {
+        tagFilterSearch.addEventListener('input', renderTagFilters);
+    }
 
     if (clearPlayersBtn) {
         clearPlayersBtn.addEventListener('click', function () {
@@ -600,6 +625,7 @@
             if (ownedEl) { ownedEl.value = 'all'; }
             if (priceEl) { priceEl.value = 'all'; }
             if (tagModeAllEl) { tagModeAllEl.checked = true; }
+            if (tagFilterSearch) { tagFilterSearch.value = ''; }
             selectedPlayerIds = {};
             selectedTagIds = {};
             untaggedOnly = false;

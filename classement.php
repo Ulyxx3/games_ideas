@@ -237,14 +237,15 @@ $rankingData = [
                 <div class="filter-block-head">
                     <span class="filter-block-title">Tags</span>
                     <div class="tag-mode-controls">
+                        <input type="search" class="tag-search-input" id="tagFilterSearch" placeholder="Filtrer les tags...">
                         <label class="tag-mode-switch">
                             <input type="checkbox" id="tagModeAll" checked>
-                            <span>Doit contenir tous les tags sélectionnés (ET)</span>
+                            <span>Tous (ET)</span>
                         </label>
                         <button type="button" class="btn-link" id="clearTagsBtn" hidden>Tout décocher</button>
                     </div>
                 </div>
-                <div class="chip-filter-list" id="tagFilterList"></div>
+                <div class="chip-filter-list tag-selector-box tag-selector-box-sm" id="tagFilterList"></div>
             </div>
 
             <div class="filters-footer">
