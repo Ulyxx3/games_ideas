@@ -17,6 +17,9 @@ define('DB_PASS', 'votre_mot_de_passe');
 // Mot de passe partagé pour accéder au site
 define('SITE_PASSWORD', 'votre_mot_de_passe');
 
+// Afficher les erreurs techniques détaillées (laisser false en production)
+define('APP_DEBUG', false);
+
 $pdo = null;
 $dbErrors = [];
 $hostsToTry = array_values(array_unique([DB_HOST, 'localhost']));
@@ -38,6 +41,9 @@ foreach ($hostsToTry as $host) {
 if ($pdo === null) {
     http_response_code(500);
     header('Content-Type: text/html; charset=utf-8');
+    $debugBlock = (defined('APP_DEBUG') && APP_DEBUG === true)
+        ? '<div class="err"><strong>Détail technique :</strong><br>' . implode('<br>', $dbErrors) . '</div>'
+        : '<div class="err">Réessayez dans quelques instants ou contactez l\'administrateur.</div>';
     echo '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         . '<title>Configuration requise</title>'
         . '<style>body{font-family:system-ui,-apple-system,sans-serif;background:#0f1117;color:#e5e7eb;display:grid;place-items:center;min-height:100vh;margin:0;padding:1.5rem}'
@@ -47,7 +53,7 @@ if ($pdo === null) {
         . '<body><div class="box"><h1>Connexion à la base de données impossible</h1>'
         . '<p>Vérifiez les constantes <code>DB_HOST</code>, <code>DB_NAME</code>, <code>DB_USER</code> et <code>DB_PASS</code> dans le fichier <code>secret.php</code>, '
         . 'et assurez-vous d\'avoir importé <code>database.sql</code> dans phpMyAdmin.</p>'
-        . '<div class="err"><strong>Détail technique :</strong><br>' . implode('<br>', $dbErrors) . '</div>'
+        . $debugBlock
         . '</div></body></html>';
     exit;
 }

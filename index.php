@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/secret.php';
 require_once __DIR__ . '/includes/helpers.php';
+require_once __DIR__ . '/includes/layout.php';
 
 start_app_session();
 $csrf = csrf_token();
@@ -33,6 +34,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $_SESSION['site_unlocked'] = true;
             set_flash('success', 'Accès déverrouillé ! Choisis ton profil ou crée-en un.');
         } else {
+            usleep(300000);
             set_flash('error', 'Mot de passe incorrect.');
         }
         redirect_self();
@@ -72,7 +74,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'create_user') {
         $pseudo = trim((string) ($_POST['pseudo'] ?? ''));
-        $len = function_exists('mb_strlen') ? mb_strlen($pseudo, 'UTF-8') : strlen($pseudo);
+        $len = utf8_strlen($pseudo);
 
         if ($len < 2 || $len > 60) {
             set_flash('error', 'Le pseudo doit contenir entre 2 et 60 caractères.');
@@ -96,11 +98,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $avatarPath = $upload['path'];
         }
 
-        $ins = $pdo->prepare('INSERT INTO users (pseudo, avatar) VALUES (:pseudo, :avatar)');
-        $ins->execute([
-            ':pseudo' => $pseudo,
-            ':avatar' => $avatarPath,
-        ]);
+        try {
+            $ins = $pdo->prepare('INSERT INTO users (pseudo, avatar) VALUES (:pseudo, :avatar)');
+            $ins->execute([
+                ':pseudo' => $pseudo,
+                ':avatar' => $avatarPath,
+            ]);
+        } catch (PDOException $e) {
+            if ($avatarPath !== null) {
+                delete_local_upload($avatarPath, 'avatars');
+            }
+            if ((string) $e->getCode() === '23000') {
+                set_flash('error', 'Ce pseudo existe déjà. Clique dessus dans la liste pour te connecter.');
+            } else {
+                set_flash('error', 'Impossible de créer le profil pour le moment.');
+            }
+            redirect_self();
+        }
 
         $_SESSION['user_id'] = (int) $pdo->lastInsertId();
         set_flash('success', 'Bienvenue ' . $pseudo . ' !');
@@ -112,15 +126,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             set_flash('error', 'Choisissez un utilisateur avant d\'ajouter un jeu.');
             redirect_self();
         }
-        ensure_store_url_column($pdo);
-        ensure_tags_tables($pdo);
+        ensure_schema($pdo);
 
         $title = trim((string) ($_POST['title'] ?? ''));
         $description = trim((string) ($_POST['description'] ?? ''));
         $rawPrice = str_replace(',', '.', trim((string) ($_POST['price'] ?? '0')));
         $price = ($rawPrice === '') ? 0.0 : (is_numeric($rawPrice) ? max(0.0, round((float) $rawPrice, 2)) : -1);
 
-        $titleLen = function_exists('mb_strlen') ? mb_strlen($title, 'UTF-8') : strlen($title);
+        $titleLen = utf8_strlen($title);
         if ($titleLen < 1 || $titleLen > 120) {
             set_flash('error', 'Le titre du jeu doit contenir entre 1 et 120 caractères.');
             redirect_self('#add-game');
@@ -135,17 +148,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         $imageUrl = null;
+        $uploadedGamePath = null;
         if (!empty($_FILES['image_file']) && ($_FILES['image_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
             $upload = compress_and_save_image($_FILES['image_file'], 'games', 800, 450, false, 80);
             if (!$upload['ok']) {
                 set_flash('error', $upload['error']);
                 redirect_self('#add-game');
             }
+            $uploadedGamePath = $upload['path'];
             $imageUrl = $upload['path'];
         } else {
             $postedUrl = trim((string) ($_POST['image_url'] ?? ''));
             if ($postedUrl !== '') {
-                if (!is_safe_image_src($postedUrl)) {
+                if (strlen($postedUrl) > 500) {
+                    set_flash('error', 'L\'URL de l\'image est trop longue (500 caractères max).');
+                    redirect_self('#add-game');
+                }
+                if (!is_safe_image_src($postedUrl, 'external')) {
                     set_flash('error', 'L\'URL de l\'image doit commencer par http:// ou https://.');
                     redirect_self('#add-game');
                 }
@@ -156,34 +175,52 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $storeUrl = null;
         $postedStoreUrl = trim((string) ($_POST['store_url'] ?? ''));
         if ($postedStoreUrl !== '') {
+            if (strlen($postedStoreUrl) > 500) {
+                if ($uploadedGamePath !== null) {
+                    delete_local_upload($uploadedGamePath, 'games');
+                }
+                set_flash('error', 'Le lien du jeu est trop long (500 caractères max).');
+                redirect_self('#add-game');
+            }
             if (!is_safe_external_url($postedStoreUrl)) {
+                if ($uploadedGamePath !== null) {
+                    delete_local_upload($uploadedGamePath, 'games');
+                }
                 set_flash('error', 'Le lien du jeu doit commencer par http:// ou https://.');
                 redirect_self('#add-game');
             }
             $storeUrl = $postedStoreUrl;
         }
 
-        $ins = $pdo->prepare(
-            'INSERT INTO games (title, description, price, image_url, store_url, added_by)
-             VALUES (:title, :description, :price, :image_url, :store_url, :added_by)'
-        );
-        $ins->execute([
-            ':title'       => $title,
-            ':description' => $description,
-            ':price'       => $price,
-            ':image_url'   => $imageUrl,
-            ':store_url'   => $storeUrl,
-            ':added_by'    => (int) $_SESSION['user_id'],
-        ]);
+        try {
+            $ins = $pdo->prepare(
+                'INSERT INTO games (title, description, price, image_url, store_url, added_by)
+                 VALUES (:title, :description, :price, :image_url, :store_url, :added_by)'
+            );
+            $ins->execute([
+                ':title'       => $title,
+                ':description' => $description,
+                ':price'       => $price,
+                ':image_url'   => $imageUrl,
+                ':store_url'   => $storeUrl,
+                ':added_by'    => (int) $_SESSION['user_id'],
+            ]);
 
-        $newGameId = (int) $pdo->lastInsertId();
-        $submittedTagIds = isset($_POST['tag_ids']) && is_array($_POST['tag_ids']) ? $_POST['tag_ids'] : [];
-        $newTagsCsv = trim((string) ($_POST['new_tags'] ?? ''));
-        if ($newTagsCsv !== '') {
-            $submittedTagIds = array_merge($submittedTagIds, create_tags_from_csv($pdo, $newTagsCsv));
-        }
-        if (!empty($submittedTagIds)) {
-            sync_game_tags($pdo, $newGameId, $submittedTagIds);
+            $newGameId = (int) $pdo->lastInsertId();
+            $submittedTagIds = isset($_POST['tag_ids']) && is_array($_POST['tag_ids']) ? $_POST['tag_ids'] : [];
+            $newTagsCsv = trim((string) ($_POST['new_tags'] ?? ''));
+            if ($newTagsCsv !== '') {
+                $submittedTagIds = array_merge($submittedTagIds, create_tags_from_csv($pdo, $newTagsCsv));
+            }
+            if (!empty($submittedTagIds)) {
+                sync_game_tags($pdo, $newGameId, $submittedTagIds);
+            }
+        } catch (Throwable $e) {
+            if ($uploadedGamePath !== null) {
+                delete_local_upload($uploadedGamePath, 'games');
+            }
+            set_flash('error', 'Impossible d\'ajouter ce jeu pour le moment.');
+            redirect_self('#add-game');
         }
 
         set_flash('success', 'Jeu « ' . $title . ' » ajouté à la liste !');
@@ -220,8 +257,7 @@ if ($siteUnlocked) {
     }
 
     if ($currentUser !== null) {
-        ensure_store_url_column($pdo);
-        ensure_tags_tables($pdo);
+        ensure_schema($pdo);
         $games = $pdo->query('SELECT id, title, description, price, image_url, store_url FROM games ORDER BY id ASC')->fetchAll();
         $allVotes = get_all_votes_grouped($pdo);
         $allTags = get_all_tags($pdo);
@@ -237,35 +273,8 @@ if ($siteUnlocked) {
         }
     }
 }
+render_page_head('Games Ideas — Votes entre potes', $csrf);
 ?>
-<!DOCTYPE html>
-<html lang="fr">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="csrf-token" content="<?= e($csrf) ?>">
-    <title>Games Ideas — Votes entre potes</title>
-    <link rel="icon" type="image/png" href="assets/yoshi.png">
-    <link rel="apple-touch-icon" href="assets/yoshi.png">
-    <script>
-        (function () {
-            try {
-                var saved = localStorage.getItem('theme');
-                if (saved === 'light' || saved === 'dark') {
-                    document.documentElement.dataset.theme = saved;
-                } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-                    document.documentElement.dataset.theme = 'dark';
-                } else {
-                    document.documentElement.dataset.theme = 'light';
-                }
-            } catch (err) {
-                document.documentElement.dataset.theme = 'light';
-            }
-        })();
-    </script>
-    <link rel="stylesheet" href="assets/style.css?v=<?= @filemtime(__DIR__ . '/assets/style.css') ?: 1 ?>">
-</head>
-<body>
 
 <?php if (!$siteUnlocked): ?>
     <div class="auth-shell">
@@ -375,42 +384,7 @@ if ($siteUnlocked) {
     </main>
 
 <?php else: ?>
-    <header class="topbar">
-        <div class="topbar-inner">
-            <div class="brand">
-                <span class="brand-badge"><img src="assets/yoshi.png" alt="" class="brand-icon">Games Ideas</span>
-                <span class="games-count"><?= count($games) ?> jeu<?= count($games) > 1 ? 'x' : '' ?></span>
-            </div>
-
-            <nav class="topbar-nav" aria-label="Navigation principale">
-                <a href="index.php" class="nav-link is-active">Liste &amp; votes</a>
-                <a href="classement.php" class="nav-link">Classement &amp; filtres</a>
-                <a href="selecteur.php" class="nav-link">Sélecteur intelligent</a>
-            </nav>
-
-            <div class="topbar-actions">
-                <div class="current-user-pill">
-                    <span id="currentUserAvatar">
-                        <?= render_avatar_html($currentUser['avatar'], $currentUser['pseudo'], 'avatar-sm') ?>
-                    </span>
-                    <span class="current-user-name" id="currentUserName"><?= e($currentUser['pseudo']) ?></span>
-                </div>
-
-                <button type="button" class="btn btn-ghost" id="openProfileModal">Mon profil</button>
-
-                <form method="post" class="inline-form">
-                    <input type="hidden" name="csrf_token" value="<?= e($csrf) ?>">
-                    <input type="hidden" name="action" value="switch_user">
-                    <button type="submit" class="btn btn-ghost">Changer de profil</button>
-                </form>
-
-                <button type="button" class="btn btn-ghost" id="themeToggle" aria-label="Changer de thème">
-                    <span class="theme-icon" aria-hidden="true"></span>
-                    <span class="theme-label">Thème</span>
-                </button>
-            </div>
-        </div>
-    </header>
+    <?php render_app_topbar($currentUser, count($games), 'index', $csrf); ?>
 
     <main class="container">
         <?php if ($flash): ?>
@@ -423,6 +397,7 @@ if ($siteUnlocked) {
                 <p class="muted">À gauche les votes du groupe, au centre la fiche du jeu, à droite ton vote.</p>
             </div>
             <div class="page-intro-actions">
+                <input type="search" class="index-search-input" id="listSearch" placeholder="Rechercher un jeu ou tag..." aria-label="Rechercher un jeu">
                 <button type="button" class="btn btn-ghost btn-sm" id="reapplyHideVotedBtn" hidden>Masquer les nouveaux votés</button>
                 <button type="button" class="btn btn-secondary" id="toggleHideVotedBtn" aria-pressed="false">👁️ Masquer déjà votés</button>
                 <a href="#add-game" class="btn btn-primary">+ Ajouter un jeu</a>
@@ -432,11 +407,11 @@ if ($siteUnlocked) {
         <section class="games-list" aria-label="Liste des jeux">
             <?php foreach ($games as $game):
                 $gid = (int) $game['id'];
-                $votersData = $allVotes[$gid] ?? ['interested' => [], 'not_interested' => [], 'owned_only' => []];
+                $votersData = $allVotes[$gid] ?? ['interested' => [], 'maybe' => [], 'not_interested' => [], 'owned_only' => []];
                 $my = $myVotes[$gid] ?? ['interested' => null, 'owned' => 0];
                 $myInterested = $my['interested'];
                 $myOwned = $my['owned'];
-                $imgSrc = is_safe_image_src($game['image_url']) ? $game['image_url'] : '';
+                $imgSrc = is_safe_image_src($game['image_url'], 'games') ? $game['image_url'] : '';
                 $gameTags = $gameTagsMap[$gid] ?? [];
                 $gameTagIdsStr = implode(',', array_map(function ($t) { return (int) $t['id']; }, $gameTags));
             ?>
@@ -541,11 +516,17 @@ if ($siteUnlocked) {
                             <?= $myOwned === 2 ? '✅ Famille Steam' : '⬜ Famille Steam' ?>
                         </button>
 
+                        <button type="button" class="btn btn-ghost btn-sm btn-rehide-card" hidden>Masquer cette carte</button>
                         <div class="vote-status" aria-live="polite"></div>
                     </div>
                 </article>
             <?php endforeach; ?>
         </section>
+
+        <div class="panel empty-voted-state" id="noSearchResultsNotice" hidden>
+            <p>🔍 Aucun jeu ne correspond à cette recherche.</p>
+            <button type="button" class="btn btn-secondary btn-sm" id="clearListSearchBtn">Effacer la recherche</button>
+        </div>
 
         <div class="panel empty-voted-state" id="allVotedNotice" hidden>
             <p>🎉 Tu as déjà voté sur tous les jeux !</p>
@@ -628,46 +609,7 @@ if ($siteUnlocked) {
         </section>
     </main>
 
-    <!-- Modal : Mon profil (modifier pseudo et photo de profil) -->
-    <dialog class="modal" id="profileModal">
-        <div class="modal-box">
-            <div class="modal-header">
-                <h3>Mon profil</h3>
-                <button type="button" class="btn-icon" data-close-modal="profileModal" aria-label="Fermer">✕</button>
-            </div>
-
-            <form id="pseudoForm" class="stack-form">
-                <label class="field">
-                    <span>Pseudo</span>
-                    <div class="inline-input-row">
-                        <input type="text" name="pseudo" id="profilePseudoInput" maxlength="60" minlength="2" value="<?= e($currentUser['pseudo']) ?>" required>
-                        <button type="submit" class="btn btn-primary">Renommer</button>
-                    </div>
-                </label>
-                <div class="modal-feedback" id="pseudoFeedback"></div>
-            </form>
-
-            <hr class="modal-divider">
-
-            <form id="avatarForm" class="stack-form" enctype="multipart/form-data">
-                <div class="modal-avatar-preview" id="modalAvatarPreview">
-                    <?= render_avatar_html($currentUser['avatar'], $currentUser['pseudo'], 'avatar-xl') ?>
-                </div>
-
-                <label class="field">
-                    <span>Nouvelle photo (compressée en 160×160)</span>
-                    <input type="file" name="avatar" accept="image/jpeg,image/png,image/webp,image/gif" id="modalAvatarInput">
-                </label>
-
-                <div class="modal-feedback" id="avatarFeedback"></div>
-
-                <div class="modal-actions">
-                    <button type="button" class="btn btn-danger-outline" id="removeAvatarBtn">Supprimer la photo</button>
-                    <button type="submit" class="btn btn-primary">Enregistrer la photo</button>
-                </div>
-            </form>
-        </div>
-    </dialog>
+    <?php render_shared_modals($currentUser); ?>
 
     <!-- Modal : Gérer les tags d'un jeu -->
     <dialog class="modal" id="gameTagsModal">
@@ -785,20 +727,6 @@ if ($siteUnlocked) {
         </div>
     </dialog>
 
-    <!-- Modal : Confirmation anti-missclick -->
-    <dialog class="modal modal-confirm" id="confirmModal">
-        <div class="modal-box">
-            <div class="modal-header">
-                <h3>⚠️ Attention</h3>
-                <button type="button" class="btn-icon" id="confirmCloseBtn" aria-label="Fermer">✕</button>
-            </div>
-            <p class="confirm-warning-box" id="confirmModalMessage"></p>
-            <div class="modal-actions">
-                <button type="button" class="btn btn-ghost" id="confirmCancelBtn">Annuler</button>
-                <button type="button" class="btn btn-danger" id="confirmOkBtn">Supprimer</button>
-            </div>
-        </div>
-    </dialog>
     <script>
         window.__ALL_TAGS__ = <?= json_encode($allTags, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
     </script>

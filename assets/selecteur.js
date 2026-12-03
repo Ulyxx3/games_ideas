@@ -84,14 +84,19 @@
     });
 
     var gameLimitsById = {};
+    var friendsPassByGameId = {};
     games.forEach(function (g) {
         var minReq = null;
         var maxAllowed = null;
         var typeTagIds = [];
+        var hasPassTag = false;
         g.tag_ids.forEach(function (tid) {
             var info = tagInfoById[tid];
             if (!info) {
                 return;
+            }
+            if (/\bfriends?\s*pass\b|\bpass\s*ami\b/i.test(info.name)) {
+                hasPassTag = true;
             }
             if (info.isPlayerCount) {
                 if (info.min !== null && (minReq === null || info.min > minReq)) {
@@ -109,6 +114,7 @@
             maxPlayers: maxAllowed,
             typeTagIds: typeTagIds
         };
+        friendsPassByGameId[g.id] = hasPassTag || /\bfriends?\s*pass\b|\bpass\s*ami\b/i.test((g.title || '') + ' ' + (g.description || ''));
     });
 
     // DOM refs
@@ -124,10 +130,14 @@
     var clearTypeTagsBtn = document.getElementById('clearTypeTagsBtn');
 
     var includeSteamFamilyEl = document.getElementById('includeSteamFamily');
+    var includeFreeGamesEl = document.getElementById('includeFreeGames');
+    var includeFriendsPassEl = document.getElementById('includeFriendsPass');
     var strictNoDislikeEl = document.getElementById('strictNoDislike');
 
     var wheelStage = document.getElementById('wheelStage');
     var wheelCanvas = document.getElementById('wheelCanvas');
+    var wheelTicker = document.getElementById('wheelTicker');
+    var wheelSoundToggleBtn = document.getElementById('wheelSoundToggle');
     var wheelEmptyMessage = document.getElementById('wheelEmptyMessage');
     var spinWheelBtn = document.getElementById('spinWheelBtn');
     var winnerBox = document.getElementById('winnerBox');
@@ -146,6 +156,103 @@
     var wheelItems = [];
     var currentRotation = 0;
     var isSpinning = false;
+    var soundEnabled = true;
+    try {
+        soundEnabled = localStorage.getItem('wheelSound') !== '0';
+    } catch (err) {
+        soundEnabled = true;
+    }
+    var audioCtx = null;
+
+    function syncSoundButton() {
+        if (!wheelSoundToggleBtn) {
+            return;
+        }
+        wheelSoundToggleBtn.textContent = soundEnabled ? '🔊 Son' : '🔇 Muet';
+        wheelSoundToggleBtn.setAttribute('aria-pressed', soundEnabled ? 'true' : 'false');
+    }
+
+    function ensureAudioContext() {
+        if (!soundEnabled) {
+            return null;
+        }
+        var Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) {
+            return null;
+        }
+        if (!audioCtx) {
+            try {
+                audioCtx = new Ctx();
+            } catch (err) {
+                return null;
+            }
+        }
+        if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
+            audioCtx.resume().catch(function () {});
+        }
+        return audioCtx;
+    }
+
+    function playTickSound() {
+        if (!soundEnabled || !audioCtx) {
+            return;
+        }
+        try {
+            var now = audioCtx.currentTime;
+            var osc = audioCtx.createOscillator();
+            var gain = audioCtx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(920, now);
+            osc.frequency.exponentialRampToValueAtTime(340, now + 0.02);
+            gain.gain.setValueAtTime(0.06, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.022);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(now);
+            osc.stop(now + 0.024);
+        } catch (err) {
+            // Ignore si audio bloqué
+        }
+    }
+
+    function setControlsLocked(locked) {
+        [
+            vocalSelectAllBtn,
+            vocalClearBtn,
+            typeTagSearch,
+            typeTagModeAll,
+            clearTypeTagsBtn,
+            includeSteamFamilyEl,
+            includeFreeGamesEl,
+            includeFriendsPassEl,
+            strictNoDislikeEl,
+            restoreExcludedBtn
+        ].forEach(function (el) {
+            if (el) {
+                el.disabled = locked;
+            }
+        });
+        document.querySelectorAll('input[name="selectorMode"]').forEach(function (radio) {
+            radio.disabled = locked;
+        });
+        if (vocalUsersList) {
+            vocalUsersList.querySelectorAll('button').forEach(function (btn) {
+                btn.disabled = locked;
+            });
+        }
+        if (typeTagsList) {
+            typeTagsList.querySelectorAll('button').forEach(function (btn) {
+                btn.disabled = locked;
+            });
+        }
+        if (eligibleGamesList) {
+            eligibleGamesList.querySelectorAll('button').forEach(function (btn) {
+                btn.disabled = locked;
+            });
+        }
+    }
+
+    syncSoundButton();
 
     // Préchargement des images des jeux pour la roue Canvas
     var imageCache = {};
@@ -319,6 +426,8 @@
 
         var mode = getSelectorMode();
         var includeFamily = includeSteamFamilyEl ? includeSteamFamilyEl.checked : true;
+        var includeFreeGames = includeFreeGamesEl ? includeFreeGamesEl.checked : true;
+        var includeFriendsPass = includeFriendsPassEl ? includeFriendsPassEl.checked : true;
         var strictNoDislike = strictNoDislikeEl ? strictNoDislikeEl.checked : false;
         var requireAllTags = typeTagModeAll ? typeTagModeAll.checked : false;
         var activeTagIds = Object.keys(selectedTypeTagIds).map(Number);
@@ -385,7 +494,9 @@
             }
 
             var accessCount = ownedUsers.length + (includeFamily ? familyUsers.length : 0);
-            var allHave = accessCount === n;
+            var isFreeAccess = includeFreeGames && g.price <= 0;
+            var isFriendsPassAccess = includeFriendsPass && !!friendsPassByGameId[g.id] && n === 2 && accessCount >= 1;
+            var allHave = (accessCount === n) || isFreeAccess || isFriendsPassAccess;
 
             if (mode === 'all_have') {
                 if (!allHave) {
@@ -407,7 +518,9 @@
                 ownedUsers: ownedUsers,
                 familyUsers: familyUsers,
                 allHave: allHave,
-                familyConflictCount: includeFamily ? familyUsers.length : 0
+                usedFreeAccess: (accessCount < n) && isFreeAccess,
+                usedFriendsPass: (accessCount < n) && !isFreeAccess && isFriendsPassAccess,
+                familyConflictCount: (isFreeAccess || isFriendsPassAccess) ? 0 : (includeFamily ? familyUsers.length : 0)
             });
         });
 
@@ -502,15 +615,29 @@
             ctx.fillStyle = sliceColor(idx, wheelItems.length);
             ctx.fill();
 
-            // Image du jeu dans sa part
+            // Image du jeu dans sa part (ratio conservé façon object-fit: cover)
             var img = item.game.image_url ? imageCache[item.game.image_url] : null;
-            if (img && img.loadedOk) {
+            if (img && img.loadedOk && img.naturalWidth > 0 && img.naturalHeight > 0) {
                 ctx.save();
                 ctx.translate(cx, cy);
                 ctx.rotate(midAngle);
-                var imgW = radius * 1.15;
-                var imgH = Math.max(radius * 0.95, 2 * radius * Math.sin(Math.min(sliceAngle, Math.PI * 0.95) / 2) * 1.15);
-                ctx.drawImage(img, radius * 0.14, -imgH / 2, imgW, imgH);
+                var isVeryWideSlice = sliceAngle > Math.PI * 1.2;
+                var boxX = isVeryWideSlice ? -radius : radius * 0.14;
+                var boxW = isVeryWideSlice ? 2 * radius : radius * 0.92;
+                var chord = 2 * radius * Math.sin(Math.min(sliceAngle, Math.PI * 0.95) / 2);
+                var boxH = isVeryWideSlice ? 2 * radius : Math.max(radius * 0.55, chord * 1.08);
+                var imgRatio = img.naturalWidth / img.naturalHeight;
+                var boxRatio = boxW / boxH;
+                var drawW = boxW;
+                var drawH = boxH;
+                if (imgRatio > boxRatio) {
+                    drawW = boxH * imgRatio;
+                } else {
+                    drawH = boxW / imgRatio;
+                }
+                var drawX = boxX + (boxW - drawW) / 2;
+                var drawY = -drawH / 2;
+                ctx.drawImage(img, drawX, drawY, drawW, drawH);
                 ctx.restore();
             }
 
@@ -629,6 +756,19 @@
             pctSpan.textContent = pct + '% (' + item.weight + ' pts)';
             meta.appendChild(pctSpan);
 
+            if (item.usedFreeAccess) {
+                var freeBadge = document.createElement('span');
+                freeBadge.className = 'badge-free';
+                freeBadge.textContent = '🆓 Gratuit';
+                meta.appendChild(freeBadge);
+            } else if (item.usedFriendsPass) {
+                var passBadge = document.createElement('span');
+                passBadge.className = 'badge-pass';
+                passBadge.title = 'Accessible à 2 joueurs avec 1 seule copie grâce au Friends Pass';
+                passBadge.textContent = '🎟️ Friends Pass';
+                meta.appendChild(passBadge);
+            }
+
             if (item.familyConflictCount >= 2) {
                 var warn = document.createElement('span');
                 warn.className = 'badge-warning';
@@ -720,7 +860,31 @@
             pills.appendChild(noPill);
         }
 
+        if (item.usedFriendsPass) {
+            var passPill = document.createElement('span');
+            passPill.className = 'badge-pass';
+            passPill.textContent = '🎟️ Friends Pass (1 copie pour 2)';
+            pills.appendChild(passPill);
+        }
+
         headInfo.appendChild(pills);
+
+        var vocalNamesParts = [];
+        if (item.yesUsers.length > 0) {
+            vocalNamesParts.push('👍 ' + item.yesUsers.map(function (u) { return u.pseudo; }).join(', '));
+        }
+        if (item.maybeUsers.length > 0) {
+            vocalNamesParts.push('🤔 ' + item.maybeUsers.map(function (u) { return u.pseudo; }).join(', '));
+        }
+        if (item.noUsers.length > 0) {
+            vocalNamesParts.push('👎 ' + item.noUsers.map(function (u) { return u.pseudo; }).join(', '));
+        }
+        if (vocalNamesParts.length > 0) {
+            var votersLine = document.createElement('div');
+            votersLine.className = 'winner-voters';
+            votersLine.textContent = vocalNamesParts.join(' · ');
+            headInfo.appendChild(votersLine);
+        }
 
         if (g.store_url) {
             var link = document.createElement('a');
@@ -772,9 +936,16 @@
     }
 
     function recomputeAndRender() {
+        if (isSpinning) {
+            return;
+        }
         wheelItems = computeEligibleGames();
         if (winnerBox) {
             winnerBox.hidden = true;
+        }
+        if (wheelTicker) {
+            wheelTicker.hidden = true;
+            wheelTicker.textContent = '';
         }
 
         var vocalCount = getSelectedVocalUsers().length;
@@ -802,12 +973,37 @@
         renderEligibleList();
     }
 
+    function getSliceIndexAtPointer(rotation) {
+        if (wheelItems.length === 0) {
+            return -1;
+        }
+        var totalWeight = 0;
+        wheelItems.forEach(function (item) {
+            totalWeight += item.weight;
+        });
+        if (totalWeight <= 0) {
+            return -1;
+        }
+        var pointerAngle = -Math.PI / 2;
+        var rel = ((pointerAngle - rotation) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+        var accumAngle = 0;
+        for (var i = 0; i < wheelItems.length; i++) {
+            accumAngle += (2 * Math.PI * wheelItems[i].weight) / totalWeight;
+            if (rel <= accumAngle + 1e-9 || i === wheelItems.length - 1) {
+                return i;
+            }
+        }
+        return wheelItems.length - 1;
+    }
+
     function spinWheel() {
         if (isSpinning || wheelItems.length === 0) {
             return;
         }
 
+        ensureAudioContext();
         isSpinning = true;
+        setControlsLocked(true);
         if (spinWheelBtn) {
             spinWheelBtn.disabled = true;
         }
@@ -856,6 +1052,11 @@
 
         var duration = 4500;
         var startTime = null;
+        var lastTickSliceIdx = getSliceIndexAtPointer(currentRotation);
+        if (wheelTicker && lastTickSliceIdx >= 0 && wheelItems[lastTickSliceIdx]) {
+            wheelTicker.hidden = false;
+            wheelTicker.textContent = wheelItems[lastTickSliceIdx].game.title;
+        }
 
         function easeOutQuart(t) {
             return 1 - Math.pow(1 - t, 4);
@@ -870,15 +1071,31 @@
             currentRotation = startRotation + (targetRotation - startRotation) * easeOutQuart(progress);
             drawWheel();
 
+            var activeIdx = getSliceIndexAtPointer(currentRotation);
+            if (activeIdx !== lastTickSliceIdx && activeIdx >= 0 && wheelItems[activeIdx]) {
+                lastTickSliceIdx = activeIdx;
+                if (wheelTicker) {
+                    wheelTicker.textContent = wheelItems[activeIdx].game.title;
+                }
+                playTickSound();
+            }
+
             if (progress < 1) {
                 window.requestAnimationFrame(tick);
             } else {
                 currentRotation = targetRotation % (2 * Math.PI);
                 isSpinning = false;
+                setControlsLocked(false);
                 if (spinWheelBtn) {
                     spinWheelBtn.disabled = wheelItems.length === 0;
                 }
+                if (wheelTicker && wheelItems[winnerIdx]) {
+                    wheelTicker.textContent = '🎉 ' + wheelItems[winnerIdx].game.title;
+                }
                 renderWinnerBox(wheelItems[winnerIdx]);
+                if (winnerBox && typeof winnerBox.scrollIntoView === 'function') {
+                    winnerBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }
             }
         }
 
@@ -886,6 +1103,17 @@
     }
 
     // Événements
+    if (wheelSoundToggleBtn) {
+        wheelSoundToggleBtn.addEventListener('click', function () {
+            soundEnabled = !soundEnabled;
+            try {
+                localStorage.setItem('wheelSound', soundEnabled ? '1' : '0');
+            } catch (err) {
+                // Ignore si localStorage bloqué
+            }
+            syncSoundButton();
+        });
+    }
     if (vocalSelectAllBtn) {
         vocalSelectAllBtn.addEventListener('click', function () {
             if (isSpinning) { return; }
@@ -922,6 +1150,12 @@
     if (includeSteamFamilyEl) {
         includeSteamFamilyEl.addEventListener('change', recomputeAndRender);
     }
+    if (includeFreeGamesEl) {
+        includeFreeGamesEl.addEventListener('change', recomputeAndRender);
+    }
+    if (includeFriendsPassEl) {
+        includeFriendsPassEl.addEventListener('change', recomputeAndRender);
+    }
     if (strictNoDislikeEl) {
         strictNoDislikeEl.addEventListener('change', recomputeAndRender);
     }
@@ -935,6 +1169,25 @@
             recomputeAndRender();
         });
     }
+
+    window.addEventListener('profile:updated', function (ev) {
+        var detail = ev && ev.detail ? ev.detail : {};
+        var me = usersById[currentUserId];
+        if (!me) {
+            return;
+        }
+        if (detail.pseudo) {
+            me.pseudo = detail.pseudo;
+            var parts = String(detail.pseudo).trim().split(/\s+/);
+            me.initials = parts.length >= 2
+                ? (parts[0].slice(0, 1) + parts[1].slice(0, 1)).toUpperCase()
+                : String(detail.pseudo).trim().slice(0, 2).toUpperCase();
+        }
+        if (Object.prototype.hasOwnProperty.call(detail, 'avatar')) {
+            me.avatar = detail.avatar || null;
+        }
+        renderVocalUsers();
+    });
 
     renderVocalUsers();
     renderTypeTags();

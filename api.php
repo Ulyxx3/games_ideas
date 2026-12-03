@@ -32,7 +32,8 @@ if (!verify_csrf($csrf)) {
 $userId = (int) $_SESSION['user_id'];
 $action = $_POST['action'] ?? '';
 
-if ($action === 'vote') {
+try {
+    if ($action === 'vote') {
     $gameId = isset($_POST['game_id']) ? (int) $_POST['game_id'] : 0;
     if ($gameId <= 0) {
         json_response(['ok' => false, 'error' => 'Jeu invalide.'], 400);
@@ -99,9 +100,9 @@ if ($action === 'update_avatar') {
 
     $remove = !empty($_POST['remove_avatar']) && (string) $_POST['remove_avatar'] === '1';
     if ($remove) {
-        delete_local_upload($user['avatar']);
         $upd = $pdo->prepare('UPDATE users SET avatar = NULL WHERE id = :id');
         $upd->execute([':id' => $userId]);
+        delete_local_upload($user['avatar'], 'avatars');
 
         json_response([
             'ok'          => true,
@@ -119,9 +120,15 @@ if ($action === 'update_avatar') {
         json_response(['ok' => false, 'error' => $upload['error']], 400);
     }
 
-    delete_local_upload($user['avatar']);
-    $upd = $pdo->prepare('UPDATE users SET avatar = :avatar WHERE id = :id');
-    $upd->execute([':avatar' => $upload['path'], ':id' => $userId]);
+    try {
+        $upd = $pdo->prepare('UPDATE users SET avatar = :avatar WHERE id = :id');
+        $upd->execute([':avatar' => $upload['path'], ':id' => $userId]);
+    } catch (Throwable $e) {
+        delete_local_upload($upload['path'], 'avatars');
+        throw $e;
+    }
+
+    delete_local_upload($user['avatar'], 'avatars');
 
     json_response([
         'ok'          => true,
@@ -139,7 +146,7 @@ if ($action === 'update_pseudo') {
     }
 
     $pseudo = trim((string) ($_POST['pseudo'] ?? ''));
-    $len = function_exists('mb_strlen') ? mb_strlen($pseudo, 'UTF-8') : strlen($pseudo);
+    $len = utf8_strlen($pseudo);
     if ($len < 2 || $len > 60) {
         json_response(['ok' => false, 'error' => 'Le pseudo doit contenir entre 2 et 60 caractères.'], 400);
     }
@@ -150,8 +157,15 @@ if ($action === 'update_pseudo') {
         json_response(['ok' => false, 'error' => 'Ce pseudo est déjà pris par quelqu\'un d\'autre.'], 409);
     }
 
-    $upd = $pdo->prepare('UPDATE users SET pseudo = :pseudo WHERE id = :id');
-    $upd->execute([':pseudo' => $pseudo, ':id' => $userId]);
+    try {
+        $upd = $pdo->prepare('UPDATE users SET pseudo = :pseudo WHERE id = :id');
+        $upd->execute([':pseudo' => $pseudo, ':id' => $userId]);
+    } catch (PDOException $e) {
+        if ((string) $e->getCode() === '23000') {
+            json_response(['ok' => false, 'error' => 'Ce pseudo est déjà pris par quelqu\'un d\'autre.'], 409);
+        }
+        throw $e;
+    }
 
     json_response([
         'ok'          => true,
@@ -275,8 +289,7 @@ if ($action === 'delete_tag') {
 }
 
 if ($action === 'edit_game') {
-    ensure_store_url_column($pdo);
-    ensure_tags_tables($pdo);
+    ensure_schema($pdo);
 
     $gameId = isset($_POST['game_id']) ? (int) $_POST['game_id'] : 0;
     if ($gameId <= 0) {
@@ -295,7 +308,8 @@ if ($action === 'edit_game') {
     $rawPrice = str_replace(',', '.', trim((string) ($_POST['price'] ?? '0')));
     $price = is_numeric($rawPrice) ? max(0.0, round((float) $rawPrice, 2)) : -1;
 
-    if ($title === '' || strlen($title) > 120) {
+    $titleLen = utf8_strlen($title);
+    if ($titleLen < 1 || $titleLen > 120) {
         json_response(['ok' => false, 'error' => 'Le titre doit contenir entre 1 et 120 caractères.'], 400);
     }
     if ($description === '') {
@@ -306,6 +320,8 @@ if ($action === 'edit_game') {
     }
 
     $newImageUrl = $game['image_url'];
+    $uploadedNewPath = null;
+    $oldImageToDelete = null;
     $removeImage = !empty($_POST['remove_image']) && (string) $_POST['remove_image'] === '1';
 
     if (!empty($_FILES['image_file']) && ($_FILES['image_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
@@ -313,21 +329,25 @@ if ($action === 'edit_game') {
         if (!$upload['ok']) {
             json_response(['ok' => false, 'error' => $upload['error']], 400);
         }
-        delete_local_upload($game['image_url']);
+        $uploadedNewPath = $upload['path'];
+        $oldImageToDelete = $game['image_url'];
         $newImageUrl = $upload['path'];
     } elseif ($removeImage) {
-        delete_local_upload($game['image_url']);
+        $oldImageToDelete = $game['image_url'];
         $newImageUrl = null;
     } elseif (array_key_exists('image_url', $_POST)) {
         $postedUrl = trim((string) $_POST['image_url']);
         if ($postedUrl === '') {
-            delete_local_upload($game['image_url']);
+            $oldImageToDelete = $game['image_url'];
             $newImageUrl = null;
         } elseif ($postedUrl !== (string) $game['image_url']) {
-            if (!is_safe_image_src($postedUrl)) {
+            if (strlen($postedUrl) > 500) {
+                json_response(['ok' => false, 'error' => 'URL d\'image trop longue (500 caractères max).'], 400);
+            }
+            if (!is_safe_image_src($postedUrl, 'external')) {
                 json_response(['ok' => false, 'error' => 'URL d\'image invalide (utilisez http:// ou https://).'], 400);
             }
-            delete_local_upload($game['image_url']);
+            $oldImageToDelete = $game['image_url'];
             $newImageUrl = $postedUrl;
         }
     }
@@ -336,7 +356,16 @@ if ($action === 'edit_game') {
     if (array_key_exists('store_url', $_POST)) {
         $postedStoreUrl = trim((string) $_POST['store_url']);
         if ($postedStoreUrl !== '') {
+            if (strlen($postedStoreUrl) > 500) {
+                if ($uploadedNewPath !== null) {
+                    delete_local_upload($uploadedNewPath, 'games');
+                }
+                json_response(['ok' => false, 'error' => 'Lien du jeu trop long (500 caractères max).'], 400);
+            }
             if (!is_safe_external_url($postedStoreUrl)) {
+                if ($uploadedNewPath !== null) {
+                    delete_local_upload($uploadedNewPath, 'games');
+                }
                 json_response(['ok' => false, 'error' => 'Lien du jeu invalide (utilisez http:// ou https://).'], 400);
             }
             $newStoreUrl = $postedStoreUrl;
@@ -345,19 +374,30 @@ if ($action === 'edit_game') {
         $newStoreUrl = $game['store_url'] ?? null;
     }
 
-    $upd = $pdo->prepare(
-        'UPDATE games
-         SET title = :title, description = :description, price = :price, image_url = :image_url, store_url = :store_url
-         WHERE id = :id'
-    );
-    $upd->execute([
-        ':title'       => $title,
-        ':description' => $description,
-        ':price'       => $price,
-        ':image_url'   => $newImageUrl,
-        ':store_url'   => $newStoreUrl,
-        ':id'          => $gameId,
-    ]);
+    try {
+        $upd = $pdo->prepare(
+            'UPDATE games
+             SET title = :title, description = :description, price = :price, image_url = :image_url, store_url = :store_url
+             WHERE id = :id'
+        );
+        $upd->execute([
+            ':title'       => $title,
+            ':description' => $description,
+            ':price'       => $price,
+            ':image_url'   => $newImageUrl,
+            ':store_url'   => $newStoreUrl,
+            ':id'          => $gameId,
+        ]);
+    } catch (Throwable $e) {
+        if ($uploadedNewPath !== null) {
+            delete_local_upload($uploadedNewPath, 'games');
+        }
+        throw $e;
+    }
+
+    if ($oldImageToDelete !== null) {
+        delete_local_upload($oldImageToDelete, 'games');
+    }
 
     $submittedTagIds = isset($_POST['tag_ids']) && is_array($_POST['tag_ids']) ? $_POST['tag_ids'] : [];
     $newTagsCsv = trim((string) ($_POST['new_tags'] ?? ''));
@@ -399,9 +439,9 @@ if ($action === 'delete_game') {
         json_response(['ok' => false, 'error' => 'Jeu introuvable.'], 404);
     }
 
-    delete_local_upload($game['image_url']);
     $del = $pdo->prepare('DELETE FROM games WHERE id = :id');
     $del->execute([':id' => $gameId]);
+    delete_local_upload($game['image_url'], 'games');
 
     json_response([
         'ok'      => true,
@@ -409,4 +449,10 @@ if ($action === 'delete_game') {
     ]);
 }
 
-json_response(['ok' => false, 'error' => 'Action inconnue.'], 400);
+    json_response(['ok' => false, 'error' => 'Action inconnue.'], 400);
+} catch (Throwable $e) {
+    $msg = (defined('APP_DEBUG') && APP_DEBUG === true)
+        ? 'Erreur serveur : ' . $e->getMessage()
+        : 'Erreur serveur inattendue. Réessayez.';
+    json_response(['ok' => false, 'error' => $msg], 500);
+}

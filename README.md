@@ -6,7 +6,7 @@ Application PHP + MySQL légère (thème clair / sombre) conçue pour l'héberge
 
 - **Sélection / création d'utilisateur** au démarrage, avec **photo de profil compressée automatiquement** (WebP/JPEG `160×160`) et possibilité de modifier son pseudo ou sa photo.
 - **Disposition 3 colonnes** pour chaque jeu :
-  - **À gauche** : qui dans le groupe a voté (_Intéressés_, _Pas intéressés_, _Possèdent / Famille_).
+  - **À gauche** : qui dans le groupe a voté (_Intéressés_, _Moyennement intéressés_, _Pas intéressés_, _Possèdent / Famille_).
   - **Au centre** : image, titre, prix, description, tags (ajoutables/créables librement), lien Steam et boutons modifier / supprimer.
   - **À droite** : vote en direct (**Intéressé**, **Moyennement intéressé**, **Pas intéressé**, **J'ai le jeu**, **Famille Steam**).
 - **Page Classement & filtres** (`classement.php`) : tri et filtrage selon les intérêts, la possession / famille Steam, les tags et les joueurs présents.
@@ -22,7 +22,7 @@ Application PHP + MySQL légère (thème clair / sombre) conçue pour l'héberge
 
 2. **Configurer `secret.php`** :
    - Ouvre `secret.php` (ou copie `secret.example.php` vers `secret.php`) et renseigne `DB_HOST` (`mysql.pedaweb.univ-amu.fr`), `DB_NAME`, `DB_USER` et `DB_PASS` avec tes identifiants MySQL visibles depuis l'interface d'administration (`:10000`).
-   - Le mot de passe d'accès au site (`SITE_PASSWORD`) est réglé sur `'planque'`.
+   - Choisis un mot de passe partagé dans `SITE_PASSWORD`.
 
 3. **Envoyer les fichiers sur le serveur (SFTP / FileZilla)** :
    - Dans FileZilla (`Fichier > Gestionnaire de sites`), choisis le protocole **SFTP**, hôte `sftp.pedaweb.univ-amu.fr`, port `8012`, identifiant `sftp` (ou votre login selon la config PedaWeb) et mot de passe de l'espace Web.

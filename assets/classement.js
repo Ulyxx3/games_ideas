@@ -297,7 +297,7 @@
     }
 
     function applyFiltersAndRender() {
-        var query = searchEl ? searchEl.value.trim().toLowerCase() : '';
+        var query = searchEl ? normalizeSearch(searchEl.value) : '';
         var sortBy = sortEl ? sortEl.value : 'most_interested';
         var interestFilter = interestEl ? interestEl.value : 'all';
         var ownedFilter = ownedEl ? ownedEl.value : 'all';
@@ -312,7 +312,7 @@
         var rows = [];
         games.forEach(function (g) {
             if (query !== '') {
-                var hay = (g.title + ' ' + g.description).toLowerCase();
+                var hay = normalizeSearch(g.title + ' ' + g.description);
                 if (hay.indexOf(query) === -1) {
                     return;
                 }
@@ -339,11 +339,15 @@
             }
 
             var stats = computeGameStats(g, scopeUsers);
+            var positiveCount = stats.interestedCount + stats.maybeCount;
 
-            if (interestFilter === 'min_1_interested' && stats.interestedCount < 1) {
+            if (interestFilter === 'min_1_interested' && positiveCount < 1) {
                 return;
             }
-            if (interestFilter === 'all_selected_interested' && (scopeSize === 0 || stats.interestedCount < scopeSize)) {
+            if (interestFilter === 'all_selected_interested' && (scopeSize === 0 || positiveCount < scopeSize)) {
+                return;
+            }
+            if (interestFilter === 'all_selected_yes_only' && (scopeSize === 0 || stats.interestedCount < scopeSize)) {
                 return;
             }
             if (interestFilter === 'no_not_interested' && stats.notInterestedCount > 0) {
@@ -392,6 +396,7 @@
 
             if (sortBy === 'most_interested') {
                 return (sb.interestedCount - sa.interestedCount)
+                    || (sb.maybeCount - sa.maybeCount)
                     || (sa.notInterestedCount - sb.notInterestedCount)
                     || (sb.accessCount - sa.accessCount)
                     || ga.title.localeCompare(gb.title, 'fr');
@@ -653,6 +658,26 @@
             applyFiltersAndRender();
         });
     }
+
+    window.addEventListener('profile:updated', function (ev) {
+        var detail = ev && ev.detail ? ev.detail : {};
+        var me = usersById[currentUserId];
+        if (!me) {
+            return;
+        }
+        if (detail.pseudo) {
+            me.pseudo = detail.pseudo;
+            var parts = String(detail.pseudo).trim().split(/\s+/);
+            me.initials = parts.length >= 2
+                ? (parts[0].slice(0, 1) + parts[1].slice(0, 1)).toUpperCase()
+                : String(detail.pseudo).trim().slice(0, 2).toUpperCase();
+        }
+        if (Object.prototype.hasOwnProperty.call(detail, 'avatar')) {
+            me.avatar = detail.avatar || null;
+        }
+        renderPlayerFilters();
+        applyFiltersAndRender();
+    });
 
     renderPlayerFilters();
     renderTagFilters();

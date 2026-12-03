@@ -135,8 +135,16 @@
     }
 
     // -------------------------------------------------------------------------
-    // Helper API JSON
+    // Helper API JSON & utilitaires
     // -------------------------------------------------------------------------
+    function normalizeSearch(str) {
+        var s = String(str || '').toLowerCase().trim();
+        if (typeof s.normalize === 'function') {
+            s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        }
+        return s;
+    }
+
     function postApi(formData) {
         formData.append('csrf_token', csrfToken);
         return fetch('api.php', {
@@ -144,7 +152,18 @@
             body: formData,
             credentials: 'same-origin'
         }).then(function (res) {
-            return res.json();
+            return res.text().then(function (raw) {
+                var data = null;
+                try {
+                    data = raw ? JSON.parse(raw) : null;
+                } catch (err) {
+                    throw new Error('Réponse serveur invalide (code ' + res.status + ').');
+                }
+                if (!res.ok && (!data || !data.error)) {
+                    throw new Error('Erreur serveur (' + res.status + ').');
+                }
+                return data || {};
+            });
         });
     }
 
@@ -190,8 +209,11 @@
         }
     }
 
-    function sendVote(controlsEl, nextInterested, nextOwned) {
-        var gameId = controlsEl.dataset.gameId;
+    var inFlightVoteByGame = {};
+    var pendingVoteByGame = {};
+
+    function flushVoteRequest(controlsEl, gameId, nextInterested, nextOwned) {
+        inFlightVoteByGame[gameId] = true;
         var statusEl = controlsEl.querySelector('.vote-status');
 
         if (statusEl) {
@@ -209,7 +231,9 @@
             if (!data.ok) {
                 throw new Error(data.error || 'Erreur lors du vote.');
             }
-            updateVoteUI(controlsEl, data.interested, data.owned);
+            if (!pendingVoteByGame[gameId]) {
+                updateVoteUI(controlsEl, data.interested, data.owned);
+            }
 
             var votersPanel = document.querySelector('[data-voters-panel="' + gameId + '"] .voters-content');
             if (votersPanel) {
@@ -219,11 +243,16 @@
 
             var gameRow = controlsEl.closest('.game-row');
             if (gameRow && hideVotedActive) {
-                gameRow.classList.toggle('is-just-voted', data.interested !== null);
+                var hasVoteNow = data.interested !== null;
+                gameRow.classList.toggle('is-just-voted', hasVoteNow);
+                var rehideBtn = gameRow.querySelector('.btn-rehide-card');
+                if (rehideBtn) {
+                    rehideBtn.hidden = !hasVoteNow;
+                }
             }
             syncHideVotedControls();
 
-            if (statusEl) {
+            if (statusEl && !pendingVoteByGame[gameId]) {
                 statusEl.textContent = 'Enregistré';
                 setTimeout(function () {
                     if (statusEl.textContent === 'Enregistré') {
@@ -236,17 +265,59 @@
                 statusEl.classList.add('is-error');
                 statusEl.textContent = err.message || 'Erreur réseau.';
             }
+        }).finally(function () {
+            delete inFlightVoteByGame[gameId];
+            var queued = pendingVoteByGame[gameId];
+            if (queued) {
+                delete pendingVoteByGame[gameId];
+                flushVoteRequest(queued.controlsEl, gameId, queued.nextInterested, queued.nextOwned);
+            }
         });
     }
 
+    function sendVote(controlsEl, nextInterested, nextOwned) {
+        var gameId = String(controlsEl.dataset.gameId || '');
+        if (!gameId) {
+            return;
+        }
+        updateVoteUI(controlsEl, nextInterested, nextOwned);
+        if (inFlightVoteByGame[gameId]) {
+            pendingVoteByGame[gameId] = {
+                controlsEl: controlsEl,
+                nextInterested: nextInterested,
+                nextOwned: nextOwned
+            };
+            return;
+        }
+        flushVoteRequest(controlsEl, gameId, nextInterested, nextOwned);
+    }
+
     // -------------------------------------------------------------------------
-    // Filtrer les jeux déjà votés (Intéressé / Moyennement / Pas intéressé)
+    // Filtrer les jeux déjà votés + recherche rapide sur index.php
     // -------------------------------------------------------------------------
+    var HIDE_VOTED_STORAGE_KEY = 'games_ideas_hide_voted';
+    var listSearchInput = document.getElementById('listSearch');
+    var clearListSearchBtn = document.getElementById('clearListSearchBtn');
+    var noSearchResultsNotice = document.getElementById('noSearchResultsNotice');
     var toggleHideVotedBtn = document.getElementById('toggleHideVotedBtn');
     var reapplyHideVotedBtn = document.getElementById('reapplyHideVotedBtn');
     var allVotedNotice = document.getElementById('allVotedNotice');
     var showAllGamesBtn = document.getElementById('showAllGamesBtn');
     var hideVotedActive = false;
+
+    try {
+        hideVotedActive = sessionStorage.getItem(HIDE_VOTED_STORAGE_KEY) === '1';
+    } catch (err) {
+        hideVotedActive = false;
+    }
+
+    function persistHideVoted() {
+        try {
+            sessionStorage.setItem(HIDE_VOTED_STORAGE_KEY, hideVotedActive ? '1' : '0');
+        } catch (err) {
+            // Ignore si sessionStorage bloqué
+        }
+    }
 
     function countUnvotedGames() {
         var count = 0;
@@ -259,17 +330,16 @@
     }
 
     function syncHideVotedControls() {
-        if (!toggleHideVotedBtn) {
-            return;
-        }
-        var unvoted = countUnvotedGames();
-        toggleHideVotedBtn.classList.toggle('is-active', hideVotedActive);
-        toggleHideVotedBtn.setAttribute('aria-pressed', hideVotedActive ? 'true' : 'false');
+        if (toggleHideVotedBtn) {
+            var unvoted = countUnvotedGames();
+            toggleHideVotedBtn.classList.toggle('is-active', hideVotedActive);
+            toggleHideVotedBtn.setAttribute('aria-pressed', hideVotedActive ? 'true' : 'false');
 
-        if (hideVotedActive) {
-            toggleHideVotedBtn.textContent = '✓ Non votés uniquement (' + unvoted + ')';
-        } else {
-            toggleHideVotedBtn.textContent = '👁️ Masquer déjà votés (' + unvoted + ' restant' + (unvoted > 1 ? 's' : '') + ')';
+            if (hideVotedActive) {
+                toggleHideVotedBtn.textContent = '✓ Non votés uniquement (' + unvoted + ')';
+            } else {
+                toggleHideVotedBtn.textContent = '👁️ Masquer déjà votés (' + unvoted + ' restant' + (unvoted > 1 ? 's' : '') + ')';
+            }
         }
 
         if (reapplyHideVotedBtn) {
@@ -277,48 +347,104 @@
             reapplyHideVotedBtn.hidden = !hideVotedActive || justVotedVisible === 0;
         }
 
+        var visibleRows = document.querySelectorAll('.game-row:not([hidden])').length;
+        var hasSearch = listSearchInput && normalizeSearch(listSearchInput.value) !== '';
+
+        if (noSearchResultsNotice) {
+            noSearchResultsNotice.hidden = !(hasSearch && visibleRows === 0);
+        }
         if (allVotedNotice) {
-            var visibleRows = document.querySelectorAll('.game-row:not([hidden])').length;
-            allVotedNotice.hidden = !(hideVotedActive && visibleRows === 0);
+            allVotedNotice.hidden = !(hideVotedActive && !hasSearch && visibleRows === 0);
         }
     }
 
-    function applyHideVotedFilter() {
+    function applyIndexFilters(resetJustVoted) {
+        var q = listSearchInput ? normalizeSearch(listSearchInput.value) : '';
+
         document.querySelectorAll('.game-row').forEach(function (row) {
-            row.classList.remove('is-just-voted');
-            if (!hideVotedActive) {
-                row.hidden = false;
-                return;
+            if (resetJustVoted) {
+                row.classList.remove('is-just-voted');
+                var rehideBtn = row.querySelector('.btn-rehide-card');
+                if (rehideBtn) {
+                    rehideBtn.hidden = true;
+                }
             }
+
             var ctrl = row.querySelector('.vote-controls');
             var hasInterestVote = ctrl && ctrl.dataset.interested !== '';
-            row.hidden = !!hasInterestVote;
+            var hiddenByVoted = hideVotedActive && hasInterestVote && !row.classList.contains('is-just-voted');
+
+            var hiddenBySearch = false;
+            if (q !== '') {
+                var titleNode = row.querySelector('.game-title');
+                var descNode = row.querySelector('.game-desc');
+                var tagNodes = row.querySelectorAll('.tag-name');
+                var tagsText = [];
+                tagNodes.forEach(function (tn) {
+                    tagsText.push(tn.textContent);
+                });
+                var hay = normalizeSearch(
+                    (titleNode ? titleNode.textContent : '') + ' ' +
+                    (descNode ? descNode.textContent : '') + ' ' +
+                    tagsText.join(' ')
+                );
+                hiddenBySearch = hay.indexOf(q) === -1;
+            }
+
+            row.hidden = !!(hiddenByVoted || hiddenBySearch);
         });
         syncHideVotedControls();
+    }
+
+    if (listSearchInput) {
+        listSearchInput.addEventListener('input', function () {
+            applyIndexFilters(false);
+        });
+    }
+
+    if (clearListSearchBtn && listSearchInput) {
+        clearListSearchBtn.addEventListener('click', function () {
+            listSearchInput.value = '';
+            applyIndexFilters(false);
+            listSearchInput.focus();
+        });
     }
 
     if (toggleHideVotedBtn) {
         toggleHideVotedBtn.addEventListener('click', function () {
             hideVotedActive = !hideVotedActive;
-            applyHideVotedFilter();
+            persistHideVoted();
+            applyIndexFilters(true);
         });
-        syncHideVotedControls();
+        applyIndexFilters(true);
     }
 
     if (reapplyHideVotedBtn) {
         reapplyHideVotedBtn.addEventListener('click', function () {
-            applyHideVotedFilter();
+            applyIndexFilters(true);
         });
     }
 
     if (showAllGamesBtn) {
         showAllGamesBtn.addEventListener('click', function () {
             hideVotedActive = false;
-            applyHideVotedFilter();
+            persistHideVoted();
+            applyIndexFilters(true);
         });
     }
 
     document.addEventListener('click', function (ev) {
+        var rehideCardBtn = ev.target.closest('.btn-rehide-card');
+        if (rehideCardBtn) {
+            var rowToHide = rehideCardBtn.closest('.game-row');
+            if (rowToHide) {
+                rowToHide.classList.remove('is-just-voted');
+                rehideCardBtn.hidden = true;
+                applyIndexFilters(false);
+            }
+            return;
+        }
+
         var interestBtn = ev.target.closest('[data-vote-interest]');
         if (interestBtn) {
             var controls = interestBtn.closest('.vote-controls');
@@ -362,6 +488,17 @@
         });
     });
 
+    document.querySelectorAll('dialog.modal').forEach(function (dlg) {
+        if (dlg.id === 'confirmModal') {
+            return;
+        }
+        dlg.addEventListener('click', function (ev) {
+            if (ev.target === dlg && typeof dlg.close === 'function') {
+                dlg.close();
+            }
+        });
+    });
+
     var confirmModal = document.getElementById('confirmModal');
     var confirmModalMessage = document.getElementById('confirmModalMessage');
     var confirmCancelBtn = document.getElementById('confirmCancelBtn');
@@ -383,6 +520,7 @@
                     confirmCloseBtn.removeEventListener('click', onCancel);
                 }
                 confirmModal.removeEventListener('cancel', onEscape);
+                confirmModal.removeEventListener('click', onBackdropClick);
                 if (confirmModal.open) {
                     confirmModal.close();
                 }
@@ -399,6 +537,11 @@
                 ev.preventDefault();
                 cleanup(false);
             }
+            function onBackdropClick(ev) {
+                if (ev.target === confirmModal) {
+                    cleanup(false);
+                }
+            }
 
             confirmOkBtn.addEventListener('click', onConfirm);
             confirmCancelBtn.addEventListener('click', onCancel);
@@ -406,6 +549,7 @@
                 confirmCloseBtn.addEventListener('click', onCancel);
             }
             confirmModal.addEventListener('cancel', onEscape);
+            confirmModal.addEventListener('click', onBackdropClick);
 
             confirmModal.showModal();
             confirmCancelBtn.focus();
@@ -443,6 +587,43 @@
         });
     }
 
+    function finishProfileUpdate(detail) {
+        var topName = document.getElementById('currentUserName');
+        if (topName && detail.pseudo) {
+            topName.textContent = detail.pseudo;
+        }
+        if (profilePseudoInput && detail.pseudo) {
+            profilePseudoInput.value = detail.pseudo;
+        }
+        var topAvatar = document.getElementById('currentUserAvatar');
+        if (topAvatar && detail.avatar_html) {
+            topAvatar.innerHTML = detail.avatar_html;
+            topAvatar.querySelectorAll('img.avatar').forEach(attachAvatarFallback);
+        }
+        if (modalAvatarPreview && detail.avatar_html) {
+            var previewHtml = detail.avatar_html.replace('avatar-sm', 'avatar-xl');
+            modalAvatarPreview.innerHTML = previewHtml;
+            modalAvatarPreview.querySelectorAll('img.avatar').forEach(attachAvatarFallback);
+        }
+        try {
+            window.dispatchEvent(new CustomEvent('profile:updated', { detail: detail }));
+        } catch (err) {
+            // Ignore si CustomEvent indisponible
+        }
+        var isIndexPage = document.querySelector('.games-list') !== null;
+        if (isIndexPage) {
+            setTimeout(function () {
+                window.location.reload();
+            }, 350);
+        } else if (profileModal && profileModal.open) {
+            setTimeout(function () {
+                if (profileModal.open) {
+                    profileModal.close();
+                }
+            }, 450);
+        }
+    }
+
     if (pseudoForm && profilePseudoInput) {
         pseudoForm.addEventListener('submit', function (ev) {
             ev.preventDefault();
@@ -454,21 +635,14 @@
                 if (!data.ok) {
                     throw new Error(data.error || 'Impossible de modifier le pseudo.');
                 }
-                var topName = document.getElementById('currentUserName');
-                if (topName) {
-                    topName.textContent = data.pseudo;
-                }
-                var topAvatar = document.getElementById('currentUserAvatar');
-                if (topAvatar && data.avatar_html) {
-                    topAvatar.innerHTML = data.avatar_html;
-                }
                 if (pseudoFeedback) {
                     pseudoFeedback.className = 'modal-feedback is-success';
                     pseudoFeedback.textContent = 'Pseudo mis à jour !';
                 }
-                setTimeout(function () {
-                    window.location.reload();
-                }, 350);
+                finishProfileUpdate({
+                    pseudo: data.pseudo,
+                    avatar_html: data.avatar_html
+                });
             }).catch(function (err) {
                 if (pseudoFeedback) {
                     pseudoFeedback.className = 'modal-feedback is-error';
@@ -498,17 +672,14 @@
     }
 
     function handleAvatarResult(data) {
-        var topAvatar = document.getElementById('currentUserAvatar');
-        if (topAvatar && data.avatar_html) {
-            topAvatar.innerHTML = data.avatar_html;
-        }
         if (avatarFeedback) {
             avatarFeedback.className = 'modal-feedback is-success';
             avatarFeedback.textContent = 'Photo mise à jour !';
         }
-        setTimeout(function () {
-            window.location.reload();
-        }, 350);
+        finishProfileUpdate({
+            avatar: data.avatar,
+            avatar_html: data.avatar_html
+        });
     }
 
     if (avatarForm) {
@@ -539,19 +710,24 @@
 
     if (removeAvatarBtn) {
         removeAvatarBtn.addEventListener('click', function () {
-            var fd = new FormData();
-            fd.append('action', 'update_avatar');
-            fd.append('remove_avatar', '1');
-            postApi(fd).then(function (data) {
-                if (!data.ok) {
-                    throw new Error(data.error || 'Impossible de supprimer la photo.');
+            askConfirm('Voulez-vous vraiment supprimer votre photo de profil ?', 'Supprimer').then(function (confirmed) {
+                if (!confirmed) {
+                    return;
                 }
-                handleAvatarResult(data);
-            }).catch(function (err) {
-                if (avatarFeedback) {
-                    avatarFeedback.className = 'modal-feedback is-error';
-                    avatarFeedback.textContent = err.message;
-                }
+                var fd = new FormData();
+                fd.append('action', 'update_avatar');
+                fd.append('remove_avatar', '1');
+                postApi(fd).then(function (data) {
+                    if (!data.ok) {
+                        throw new Error(data.error || 'Impossible de supprimer la photo.');
+                    }
+                    handleAvatarResult(data);
+                }).catch(function (err) {
+                    if (avatarFeedback) {
+                        avatarFeedback.className = 'modal-feedback is-error';
+                        avatarFeedback.textContent = err.message;
+                    }
+                });
             });
         });
     }
@@ -580,14 +756,8 @@
     var tagDeleteMode = false;
     var modalGameId = 0;
     var modalActiveTagIds = [];
-
-    function normalizeSearch(str) {
-        var s = String(str || '').toLowerCase().trim();
-        if (typeof s.normalize === 'function') {
-            s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-        }
-        return s;
-    }
+    var tagModalDirty = false;
+    var editModalTagsDirty = false;
 
     function parseTagIds(str) {
         if (!str) {
@@ -688,6 +858,7 @@
     }
     if (editGameTagsList) {
         editGameTagsList.addEventListener('change', function () {
+            editModalTagsDirty = true;
             updateSelectedCount(editGameTagsList, editGameTagsCount);
         });
     }
@@ -701,9 +872,19 @@
         if (tagsWrap && typeof tagsHtml === 'string') {
             tagsWrap.innerHTML = tagsHtml;
         }
-        var editBtn = row.querySelector('.js-edit-game');
-        if (editBtn && Array.isArray(tagIds)) {
-            editBtn.dataset.tagIds = tagIds.join(',');
+        if (Array.isArray(tagIds)) {
+            var joined = tagIds.join(',');
+            var editBtn = row.querySelector('.js-edit-game');
+            if (editBtn) {
+                editBtn.dataset.tagIds = joined;
+            }
+            var openTagBtn = row.querySelector('.js-open-tag-modal');
+            if (openTagBtn) {
+                openTagBtn.dataset.tagIds = joined;
+            }
+        }
+        if (listSearchInput && normalizeSearch(listSearchInput.value) !== '') {
+            applyIndexFilters(false);
         }
     }
 
@@ -732,6 +913,7 @@
     }
 
     function toggleTagOnModalGame(gameId, tagId, attach) {
+        tagModalDirty = true;
         var fd = new FormData();
         fd.append('action', 'toggle_game_tag');
         fd.append('game_id', String(gameId));
@@ -932,6 +1114,7 @@
     if (quickCreateTagForm) {
         quickCreateTagForm.addEventListener('submit', function (ev) {
             ev.preventDefault();
+            tagModalDirty = true;
             var gid = Number(tagModalGameId ? tagModalGameId.value : 0);
             var tagName = quickTagNameInput ? quickTagNameInput.value.trim() : '';
             if (!tagName) {
@@ -1040,11 +1223,14 @@
                 tagModalFeedback.className = 'modal-feedback';
             }
             tagDeleteMode = false;
+            tagModalDirty = false;
             syncDeleteModeButton();
             renderTagModalPills(tgid, initialTagIds);
             gameTagsModal.showModal();
             syncTagsFromServer(tgid, function (freshIds) {
-                renderTagModalPills(tgid, freshIds !== null ? freshIds : initialTagIds);
+                if (!tagModalDirty && modalGameId === tgid) {
+                    renderTagModalPills(tgid, freshIds !== null ? freshIds : initialTagIds);
+                }
             });
             return;
         }
@@ -1053,6 +1239,7 @@
         if (editBtn && editGameModal) {
             var editGid = Number(editBtn.dataset.gameId || 0);
             var editInitialTagIds = parseTagIds(editBtn.dataset.tagIds);
+            editModalTagsDirty = false;
             document.getElementById('editGameId').value = editBtn.dataset.gameId || '';
             document.getElementById('editGameTitle').value = editBtn.dataset.title || '';
             document.getElementById('editGamePrice').value = editBtn.dataset.price || '0.00';
@@ -1080,7 +1267,9 @@
             }
             editGameModal.showModal();
             syncTagsFromServer(editGid, function (freshIds) {
-                renderTagCheckboxes(editGameTagsList, freshIds !== null ? freshIds : editInitialTagIds, editGameTagSearch, editGameTagsCount);
+                if (!editModalTagsDirty) {
+                    renderTagCheckboxes(editGameTagsList, freshIds !== null ? freshIds : editInitialTagIds, editGameTagSearch, editGameTagsCount);
+                }
             });
             return;
         }
@@ -1089,28 +1278,33 @@
         if (delBtn) {
             var gid = delBtn.dataset.gameId;
             var title = delBtn.dataset.title || 'ce jeu';
-            if (!window.confirm('Supprimer « ' + title + ' » et tous ses votes ?')) {
-                return;
-            }
-            var fd = new FormData();
-            fd.append('action', 'delete_game');
-            fd.append('game_id', gid);
-            postApi(fd).then(function (data) {
-                if (!data.ok) {
-                    throw new Error(data.error || 'Suppression impossible.');
+            askConfirm(
+                'Voulez-vous vraiment supprimer définitivement « ' + title + ' » et tous ses votes ? Cette action est irréversible.',
+                'Oui, supprimer'
+            ).then(function (confirmed) {
+                if (!confirmed) {
+                    return;
                 }
-                var row = document.getElementById('game-' + gid);
-                if (row) {
-                    row.remove();
-                }
-                var countEl = document.querySelector('.games-count');
-                if (countEl) {
-                    var remaining = document.querySelectorAll('.game-row').length;
-                    countEl.textContent = remaining + (remaining > 1 ? ' jeux' : ' jeu');
-                }
-                syncHideVotedControls();
-            }).catch(function (err) {
-                window.alert(err.message);
+                var fd = new FormData();
+                fd.append('action', 'delete_game');
+                fd.append('game_id', gid);
+                postApi(fd).then(function (data) {
+                    if (!data.ok) {
+                        throw new Error(data.error || 'Suppression impossible.');
+                    }
+                    var row = document.getElementById('game-' + gid);
+                    if (row) {
+                        row.remove();
+                    }
+                    var countEl = document.querySelector('.games-count');
+                    if (countEl) {
+                        var remaining = document.querySelectorAll('.game-row').length;
+                        countEl.textContent = remaining + (remaining > 1 ? ' jeux' : ' jeu');
+                    }
+                    syncHideVotedControls();
+                }).catch(function (err) {
+                    window.alert(err.message);
+                });
             });
         }
     });

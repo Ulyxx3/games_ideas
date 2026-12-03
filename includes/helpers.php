@@ -3,6 +3,11 @@
  * Fonctions utilitaires (compatibles PHP 7.4+ et PHP 8.x).
  */
 
+if (basename($_SERVER['PHP_SELF'] ?? '') === 'helpers.php') {
+    http_response_code(403);
+    exit('Accès interdit.');
+}
+
 define('APP_ROOT', dirname(__DIR__));
 
 /**
@@ -14,16 +19,29 @@ function start_app_session(): void
         return;
     }
 
-    $isHttps = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+    $lifetime = 60 * 60 * 24 * 30;
+    @ini_set('session.gc_maxlifetime', (string) $lifetime);
+
+    $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && strtolower((string) $_SERVER['HTTP_X_FORWARDED_PROTO']) === 'https');
+
     session_name('games_ideas_sid');
     session_set_cookie_params([
-        'lifetime' => 60 * 60 * 24 * 30,
+        'lifetime' => $lifetime,
         'path'     => '/',
         'secure'   => $isHttps,
         'httponly' => true,
         'samesite' => 'Lax',
     ]);
     session_start();
+}
+
+/**
+ * Longueur d'une chaîne en caractères UTF-8 (avec repli sur strlen).
+ */
+function utf8_strlen(string $value): int
+{
+    return function_exists('mb_strlen') ? mb_strlen($value, 'UTF-8') : strlen($value);
 }
 
 /**
@@ -70,18 +88,28 @@ function format_price($price): string
 
 /**
  * Vérifie qu'une source d'image est sûre (http(s) ou dossier local uploads/).
+ * $allowedSubdir : 'avatars' | 'games' | 'external' | null
  */
-function is_safe_image_src(?string $src): bool
+function is_safe_image_src(?string $src, ?string $allowedSubdir = null): bool
 {
     if ($src === null) {
         return false;
     }
     $src = trim($src);
-    if ($src === '' || strpos($src, '..') !== false) {
+    if ($src === '' || strlen($src) > 500 || strpos($src, '..') !== false) {
         return false;
     }
     if (preg_match('#^https?://#i', $src) === 1) {
         return filter_var($src, FILTER_VALIDATE_URL) !== false;
+    }
+    if ($allowedSubdir === 'external') {
+        return false;
+    }
+    if ($allowedSubdir === 'avatars') {
+        return strpos($src, 'uploads/avatars/') === 0;
+    }
+    if ($allowedSubdir === 'games') {
+        return strpos($src, 'uploads/games/') === 0;
     }
     return strpos($src, 'uploads/avatars/') === 0 || strpos($src, 'uploads/games/') === 0;
 }
@@ -95,7 +123,7 @@ function is_safe_external_url(?string $url): bool
         return false;
     }
     $url = trim($url);
-    if ($url === '' || preg_match('#^https?://#i', $url) !== 1) {
+    if ($url === '' || strlen($url) > 500 || preg_match('#^https?://#i', $url) !== 1) {
         return false;
     }
     return filter_var($url, FILTER_VALIDATE_URL) !== false;
@@ -177,6 +205,15 @@ function ensure_tags_tables(PDO $pdo): void
 }
 
 /**
+ * S'assure que toutes les colonnes et tables ajoutées après la v1 existent en base.
+ */
+function ensure_schema(PDO $pdo): void
+{
+    ensure_store_url_column($pdo);
+    ensure_tags_tables($pdo);
+}
+
+/**
  * Retourne 1 à 2 initiales majuscules à partir d'un pseudo.
  */
 function avatar_initials(string $pseudo): string
@@ -214,7 +251,7 @@ function render_avatar_html(?string $avatar, string $pseudo, string $sizeClass =
     $initials = e(avatar_initials($pseudo));
     $bg = e(avatar_color($pseudo));
 
-    if (is_safe_image_src($avatar)) {
+    if (is_safe_image_src($avatar, 'avatars')) {
         $src = trim((string) $avatar);
         $isLocal = strpos($src, 'uploads/') === 0;
         $localExists = !$isLocal || is_file(APP_ROOT . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $src));
@@ -229,9 +266,9 @@ function render_avatar_html(?string $avatar, string $pseudo, string $sizeClass =
 }
 
 /**
- * Supprime un fichier local dans uploads/ s'il existe.
+ * Supprime un fichier local dans uploads/ s'il existe (restreint au sous-dossier attendu si précisé).
  */
-function delete_local_upload(?string $relativePath): void
+function delete_local_upload(?string $relativePath, ?string $expectedSubdir = null): void
 {
     if ($relativePath === null || $relativePath === '') {
         return;
@@ -240,7 +277,15 @@ function delete_local_upload(?string $relativePath): void
     if (strpos($path, '..') !== false) {
         return;
     }
-    if (strpos($path, 'uploads/avatars/') !== 0 && strpos($path, 'uploads/games/') !== 0) {
+    if ($expectedSubdir === 'avatars') {
+        if (strpos($path, 'uploads/avatars/') !== 0) {
+            return;
+        }
+    } elseif ($expectedSubdir === 'games') {
+        if (strpos($path, 'uploads/games/') !== 0) {
+            return;
+        }
+    } elseif (strpos($path, 'uploads/avatars/') !== 0 && strpos($path, 'uploads/games/') !== 0) {
         return;
     }
     $fullPath = APP_ROOT . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $path);
