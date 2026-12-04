@@ -309,7 +309,7 @@ render_page_head('Games Ideas — Votes entre potes', $csrf);
     </div>
 
 <?php elseif ($currentUser === null): ?>
-    <header class="topbar">
+    <header class="topbar topbar-simple">
         <div class="topbar-inner">
             <div class="brand">
                 <span class="brand-badge"><img src="assets/yoshi.png" alt="" class="brand-icon">Games Ideas</span>
@@ -743,6 +743,8 @@ render_page_head('Games Ideas — Votes entre potes', $csrf);
         window.__ALL_TAGS__ = <?= json_encode($allTags, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
     </script>
 <?php endif; ?>
+
+<?php render_site_footer(); ?>
 
 <script src="assets/app.js?v=<?= @filemtime(__DIR__ . '/assets/app.js') ?: 1 ?>"></script>
 </body>

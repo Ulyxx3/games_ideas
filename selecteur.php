@@ -121,6 +121,7 @@ render_app_topbar($currentUser, $gamesCount, 'selecteur', $csrf);
         </section>
     </main>
 
+<?php render_site_footer(); ?>
 <?php render_shared_modals($currentUser); ?>
 
     <script id="selectorData" type="application/json"><?= json_encode($selectorData, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?></script>
