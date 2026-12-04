@@ -132,8 +132,10 @@
 
     --scrollbar-thumb: #c4c9ce;
     --scrollbar-track: transparent;
+    --menu-bg: #ffffff;
     --shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
     --shadow-modal: 0 8px 24px rgba(0, 0, 0, 0.2);
+    --menu-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
     --radius: 8px;
     --radius-sm: 4px;
 }
@@ -170,8 +172,10 @@
 
     --scrollbar-thumb: #1a1b1e;
     --scrollbar-track: #2b2d31;
+    --menu-bg: #111214;
     --shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
     --shadow-modal: 0 8px 28px rgba(0, 0, 0, 0.55);
+    --menu-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
 }
 
 *,
@@ -211,6 +215,10 @@ body {
     line-height: 1.45;
     font-size: 15px;
     -webkit-font-smoothing: antialiased;
+}
+
+body.drawer-open {
+    overflow: hidden;
 }
 
 img {
@@ -275,6 +283,27 @@ code {
     font-size: 1.02rem;
     letter-spacing: -0.01em;
     color: var(--text);
+    text-decoration: none;
+}
+
+.mobile-menu-btn {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-normal);
+    cursor: pointer;
+    transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.mobile-menu-btn:hover {
+    background: var(--surface-hover);
+    color: var(--text);
 }
 
 .brand-icon {
@@ -337,16 +366,251 @@ code {
     margin: 0;
 }
 
-.current-user-pill {
+.theme-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+/* Dropdown Profil Discord */
+.profile-menu-wrap {
+    position: relative;
+}
+
+.profile-trigger {
     display: inline-flex;
     align-items: center;
     gap: 0.45rem;
-    padding: 0.22rem 0.65rem 0.22rem 0.25rem;
+    padding: 0.24rem 0.62rem 0.24rem 0.28rem;
     border-radius: 999px;
     background: var(--surface);
     border: 1px solid var(--border);
+    color: var(--text);
     font-weight: 600;
     font-size: 0.86rem;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.profile-trigger:hover,
+.profile-trigger[aria-expanded="true"] {
+    background: var(--surface-hover);
+    border-color: var(--accent);
+}
+
+.profile-trigger-name {
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.profile-trigger-chevron {
+    color: var(--text-muted);
+    transition: transform 0.16s ease;
+    flex-shrink: 0;
+}
+
+.profile-trigger[aria-expanded="true"] .profile-trigger-chevron {
+    transform: rotate(180deg);
+}
+
+@keyframes discordMenuPop {
+    from {
+        opacity: 0;
+        transform: translateY(-4px) scale(0.98);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+.discord-menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 8px);
+    min-width: 224px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: var(--menu-bg);
+    border: 1px solid var(--border);
+    box-shadow: var(--menu-shadow);
+    z-index: 60;
+    animation: discordMenuPop 0.12s ease-out;
+}
+
+.discord-menu[hidden] {
+    display: none;
+}
+
+.discord-menu-form {
+    margin: 0;
+}
+
+.discord-menu-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 8px 10px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-normal);
+    font-size: 0.87rem;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.1s ease, color 0.1s ease;
+}
+
+.discord-menu-item:hover,
+.discord-menu-item:focus-visible {
+    background: var(--accent);
+    color: #ffffff;
+    outline: none;
+}
+
+.discord-menu-item.is-danger {
+    color: var(--no);
+}
+
+.discord-menu-item.is-danger:hover,
+.discord-menu-item.is-danger:focus-visible {
+    background: var(--no);
+    color: #ffffff;
+}
+
+.discord-menu-icon {
+    flex-shrink: 0;
+    opacity: 0.9;
+}
+
+.discord-menu-divider {
+    height: 1px;
+    margin: 5px 4px;
+    background: var(--border);
+}
+
+/* Tiroir latéral mobile (Menu burger Discord) */
+.mobile-drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 70;
+    background: rgba(0, 0, 0, 0.62);
+    backdrop-filter: blur(2px);
+}
+
+.mobile-drawer-backdrop[hidden] {
+    display: none;
+}
+
+.mobile-drawer {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: min(295px, 84vw);
+    z-index: 80;
+    background: var(--bg-topbar);
+    border-right: 1px solid var(--border);
+    box-shadow: var(--shadow-modal);
+    display: flex;
+    flex-direction: column;
+    transform: translateX(-104%);
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    visibility: hidden;
+}
+
+.mobile-drawer.is-open {
+    transform: translateX(0);
+    visibility: visible;
+}
+
+.mobile-drawer-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.9rem 1rem;
+    border-bottom: 1px solid var(--border);
+}
+
+.mobile-drawer-header .games-count {
+    margin-right: auto;
+}
+
+.mobile-drawer-nav {
+    flex: 1;
+    overflow-y: auto;
+    padding: 0.85rem 0.65rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.28rem;
+}
+
+.drawer-section-label {
+    padding: 0.25rem 0.6rem 0.4rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+}
+
+.drawer-nav-link {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    padding: 0.62rem 0.75rem;
+    border-radius: var(--radius-sm);
+    text-decoration: none;
+    color: var(--text-muted);
+    font-weight: 600;
+    font-size: 0.94rem;
+    transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.drawer-nav-link:hover {
+    background: var(--surface-hover);
+    color: var(--text);
+}
+
+.drawer-nav-link.is-active {
+    background: var(--accent);
+    color: #ffffff;
+}
+
+.mobile-drawer-footer {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.75rem 1rem;
+    background: var(--surface-muted);
+    border-top: 1px solid var(--border);
+}
+
+.mobile-drawer-user-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.mobile-drawer-user-name {
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.mobile-drawer-user-sub {
+    font-size: 0.74rem;
+    color: var(--yes);
+    font-weight: 600;
 }
 
 /* ============================================================================
@@ -580,6 +844,305 @@ code {
 .field input[type="file"] {
     font-size: 0.85rem;
     color: var(--text-muted);
+}
+
+/* ============================================================================
+   Contrôles Discord personnalisés (Select, Switch Toggle, Zone Upload)
+   ============================================================================ */
+.discord-select {
+    position: relative;
+    width: 100%;
+}
+
+.discord-select-native {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+    width: 1px;
+    height: 1px;
+}
+
+.discord-select-trigger {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    padding: 0.58rem 0.72rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--input-bg);
+    color: var(--text);
+    font-size: 0.93rem;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.discord-select-trigger:hover {
+    background: var(--surface-hover);
+}
+
+.discord-select.is-open .discord-select-trigger,
+.discord-select-trigger:focus-visible {
+    border-color: var(--accent);
+    outline: none;
+}
+
+.discord-select-value {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.discord-select-chevron {
+    color: var(--text-muted);
+    flex-shrink: 0;
+    transition: transform 0.16s ease;
+}
+
+.discord-select.is-open .discord-select-chevron {
+    transform: rotate(180deg);
+}
+
+.discord-select-menu {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(100% + 4px);
+    max-height: 270px;
+    overflow-y: auto;
+    padding: 4px;
+    border-radius: 6px;
+    background: var(--menu-bg);
+    border: 1px solid var(--border);
+    box-shadow: var(--menu-shadow);
+    z-index: 50;
+    animation: discordMenuPop 0.1s ease-out;
+}
+
+.discord-select-menu[hidden] {
+    display: none;
+}
+
+.discord-select-option {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.52rem 0.65rem;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-normal);
+    font-size: 0.88rem;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.1s ease, color 0.1s ease;
+}
+
+.discord-select-option:hover,
+.discord-select-option:focus-visible {
+    background: var(--surface-hover);
+    color: var(--text);
+    outline: none;
+}
+
+.discord-select-option.is-selected {
+    background: var(--accent-soft);
+    color: var(--text);
+    font-weight: 600;
+}
+
+.discord-select-option-label {
+    flex: 1;
+    min-width: 0;
+}
+
+.discord-select-check {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    opacity: 0;
+    transform: scale(0.75);
+    transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.discord-select-option.is-selected .discord-select-check {
+    opacity: 1;
+    transform: scale(1);
+}
+
+/* Switch toggle Discord (Paramètres) */
+.discord-switch {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    font-size: 0.84rem;
+    color: var(--text-normal);
+    cursor: pointer;
+    user-select: none;
+}
+
+.discord-switch input[type="checkbox"] {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+    pointer-events: none;
+}
+
+.discord-switch-track {
+    position: relative;
+    width: 40px;
+    height: 24px;
+    border-radius: 999px;
+    background: #80848e;
+    flex-shrink: 0;
+    transition: background-color 0.18s ease, box-shadow 0.14s ease;
+}
+
+.discord-switch:hover .discord-switch-track {
+    filter: brightness(1.06);
+}
+
+.discord-switch input:focus-visible + .discord-switch-track {
+    box-shadow: 0 0 0 2px var(--accent);
+}
+
+.discord-switch input:checked + .discord-switch-track {
+    background: var(--yes);
+}
+
+.discord-switch-thumb {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #ffffff;
+    color: #80848e;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.25);
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), color 0.18s ease;
+}
+
+.discord-switch input:checked + .discord-switch-track .discord-switch-thumb {
+    transform: translateX(16px);
+    color: var(--yes);
+}
+
+.switch-icon-on {
+    display: none;
+}
+
+.discord-switch input:checked + .discord-switch-track .switch-icon-off {
+    display: none;
+}
+
+.discord-switch input:checked + .discord-switch-track .switch-icon-on {
+    display: block;
+}
+
+.discord-switch:has(input:disabled) {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+/* Zone upload d'image stylisée Discord */
+.file-dropzone {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.65rem 0.8rem;
+    border-radius: var(--radius-sm);
+    border: 1px dashed var(--border);
+    background: var(--input-bg);
+    cursor: pointer;
+    transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.file-dropzone:hover,
+.file-dropzone.is-dragover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+}
+
+.file-dropzone.has-file {
+    border-style: solid;
+    border-color: var(--yes);
+    background: var(--yes-soft);
+}
+
+.file-dropzone-input {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+    pointer-events: none;
+}
+
+.file-dropzone-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.file-dropzone.has-file .file-dropzone-icon {
+    color: var(--yes);
+    border-color: var(--yes);
+}
+
+.file-dropzone-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+}
+
+.file-dropzone-title {
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.file-dropzone-sub {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.file-dropzone-clear[hidden] {
+    display: none;
 }
 
 .inline-input-row {
@@ -1820,9 +2383,30 @@ code {
 }
 
 .mode-card input[type="radio"] {
-    margin-top: 0.25rem;
-    accent-color: var(--accent);
+    appearance: none;
+    -webkit-appearance: none;
+    width: 20px;
+    height: 20px;
+    margin: 0.15rem 0 0;
+    border-radius: 50%;
+    border: 2px solid var(--text-muted);
+    background: transparent;
+    position: relative;
     flex-shrink: 0;
+    cursor: pointer;
+    transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.mode-card input[type="radio"]:checked {
+    border-color: var(--accent);
+}
+
+.mode-card input[type="radio"]:checked::after {
+    content: "";
+    position: absolute;
+    inset: 3px;
+    border-radius: 50%;
+    background: var(--accent);
 }
 
 .mode-card-body {
@@ -2141,6 +2725,58 @@ code {
     }
 }
 
+@media (max-width: 860px) {
+    .topbar-inner {
+        display: grid;
+        grid-template-columns: 40px minmax(0, 1fr) 40px;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.55rem 0.9rem;
+    }
+
+    .mobile-menu-btn {
+        display: inline-flex;
+        justify-self: start;
+    }
+
+    .topbar-nav {
+        display: none;
+    }
+
+    .topbar .brand {
+        justify-content: center;
+        min-width: 0;
+    }
+
+    .topbar .brand-badge {
+        font-size: 0.98rem;
+    }
+
+    .topbar .games-count {
+        display: none;
+    }
+
+    .topbar-actions {
+        justify-self: end;
+    }
+
+    .profile-trigger {
+        padding: 2px;
+        border-radius: 50%;
+        background: transparent;
+        border-color: transparent;
+    }
+
+    .profile-trigger-name,
+    .profile-trigger-chevron {
+        display: none;
+    }
+
+    .discord-menu {
+        min-width: 215px;
+    }
+}
+
 @media (max-width: 760px) {
     .rank-card {
         grid-template-columns: 1fr;
@@ -2165,5 +2801,9 @@ code {
 
     .vote-controls {
         grid-template-columns: 1fr;
+    }
+
+    .index-search-input {
+        width: 100%;
     }
 }

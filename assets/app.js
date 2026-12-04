@@ -5,9 +5,11 @@
     var csrfToken = csrfMeta ? csrfMeta.getAttribute('content') : '';
 
     // -------------------------------------------------------------------------
-    // Thème Clair / Sombre
+    // Thème Clair / Sombre (icônes SVG Discord)
     // -------------------------------------------------------------------------
     var themeBtn = document.getElementById('themeToggle');
+    var SUN_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
+    var MOON_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
 
     function syncThemeButton() {
         if (!themeBtn) {
@@ -16,11 +18,16 @@
         var current = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
         var icon = themeBtn.querySelector('.theme-icon');
         var label = themeBtn.querySelector('.theme-label');
+        var inDropdown = themeBtn.classList.contains('discord-menu-item');
         if (icon) {
-            icon.textContent = current === 'dark' ? '☀️' : '🌙';
+            icon.innerHTML = current === 'dark' ? SUN_SVG : MOON_SVG;
         }
         if (label) {
-            label.textContent = current === 'dark' ? 'Clair' : 'Sombre';
+            if (inDropdown) {
+                label.textContent = current === 'dark' ? 'Thème clair' : 'Thème sombre';
+            } else {
+                label.textContent = current === 'dark' ? 'Clair' : 'Sombre';
+            }
         }
     }
 
@@ -38,6 +45,379 @@
             syncThemeButton();
         });
     }
+
+    // -------------------------------------------------------------------------
+    // Dropdown Profil Discord & Tiroir mobile (menu burger)
+    // -------------------------------------------------------------------------
+    var profileMenuTrigger = document.getElementById('profileMenuTrigger');
+    var profileDropdown = document.getElementById('profileDropdown');
+    var mobileMenuBtn = document.getElementById('mobileMenuBtn');
+    var mobileDrawer = document.getElementById('mobileDrawer');
+    var mobileDrawerBackdrop = document.getElementById('mobileDrawerBackdrop');
+    var closeMobileDrawerBtn = document.getElementById('closeMobileDrawer');
+
+    function closeProfileDropdown() {
+        if (!profileMenuTrigger || !profileDropdown) {
+            return;
+        }
+        profileDropdown.hidden = true;
+        profileMenuTrigger.setAttribute('aria-expanded', 'false');
+    }
+
+    function openProfileDropdown() {
+        if (!profileMenuTrigger || !profileDropdown) {
+            return;
+        }
+        closeAllDiscordSelects(null);
+        closeMobileDrawer();
+        profileDropdown.hidden = false;
+        profileMenuTrigger.setAttribute('aria-expanded', 'true');
+    }
+
+    if (profileMenuTrigger && profileDropdown) {
+        profileMenuTrigger.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            if (profileDropdown.hidden) {
+                openProfileDropdown();
+            } else {
+                closeProfileDropdown();
+            }
+        });
+        profileDropdown.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+        });
+    }
+
+    function openMobileDrawer() {
+        if (!mobileDrawer || !mobileDrawerBackdrop || !mobileMenuBtn) {
+            return;
+        }
+        closeProfileDropdown();
+        closeAllDiscordSelects(null);
+        mobileDrawerBackdrop.hidden = false;
+        mobileDrawer.classList.add('is-open');
+        mobileDrawer.setAttribute('aria-hidden', 'false');
+        mobileMenuBtn.setAttribute('aria-expanded', 'true');
+        document.body.classList.add('drawer-open');
+    }
+
+    function closeMobileDrawer() {
+        if (!mobileDrawer || !mobileDrawerBackdrop || !mobileMenuBtn) {
+            return;
+        }
+        mobileDrawer.classList.remove('is-open');
+        mobileDrawer.setAttribute('aria-hidden', 'true');
+        mobileDrawerBackdrop.hidden = true;
+        mobileMenuBtn.setAttribute('aria-expanded', 'false');
+        document.body.classList.remove('drawer-open');
+    }
+
+    if (mobileMenuBtn && mobileDrawer) {
+        mobileMenuBtn.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            if (mobileDrawer.classList.contains('is-open')) {
+                closeMobileDrawer();
+            } else {
+                openMobileDrawer();
+            }
+        });
+    }
+    if (closeMobileDrawerBtn) {
+        closeMobileDrawerBtn.addEventListener('click', closeMobileDrawer);
+    }
+    if (mobileDrawerBackdrop) {
+        mobileDrawerBackdrop.addEventListener('click', closeMobileDrawer);
+    }
+    window.addEventListener('resize', function () {
+        if (window.innerWidth > 860 && mobileDrawer && mobileDrawer.classList.contains('is-open')) {
+            closeMobileDrawer();
+        }
+    });
+
+    // -------------------------------------------------------------------------
+    // Selects personnalisés façon Discord (data-discord-select)
+    // -------------------------------------------------------------------------
+    var discordSelectSyncers = [];
+
+    function closeAllDiscordSelects(exceptContainer) {
+        document.querySelectorAll('.discord-select.is-open').forEach(function (box) {
+            if (exceptContainer && box === exceptContainer) {
+                return;
+            }
+            box.classList.remove('is-open');
+            var trig = box.querySelector('.discord-select-trigger');
+            var menu = box.querySelector('.discord-select-menu');
+            if (trig) {
+                trig.setAttribute('aria-expanded', 'false');
+            }
+            if (menu) {
+                menu.hidden = true;
+            }
+        });
+    }
+
+    function initDiscordSelects() {
+        var CHEVRON_SVG = '<svg class="discord-select-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+        var CHECK_SVG = '<span class="discord-select-check" aria-hidden="true"><svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg></span>';
+
+        document.querySelectorAll('select[data-discord-select]').forEach(function (selectEl) {
+            if (selectEl.dataset.discordSelectBound) {
+                return;
+            }
+            selectEl.dataset.discordSelectBound = '1';
+
+            var wrap = document.createElement('div');
+            wrap.className = 'discord-select';
+
+            selectEl.parentNode.insertBefore(wrap, selectEl);
+            wrap.appendChild(selectEl);
+            selectEl.classList.add('discord-select-native');
+            selectEl.tabIndex = -1;
+            selectEl.setAttribute('aria-hidden', 'true');
+
+            var trigger = document.createElement('button');
+            trigger.type = 'button';
+            trigger.className = 'discord-select-trigger';
+            trigger.setAttribute('aria-haspopup', 'listbox');
+            trigger.setAttribute('aria-expanded', 'false');
+
+            var valueSpan = document.createElement('span');
+            valueSpan.className = 'discord-select-value';
+            trigger.appendChild(valueSpan);
+            trigger.insertAdjacentHTML('beforeend', CHEVRON_SVG);
+
+            var menu = document.createElement('div');
+            menu.className = 'discord-select-menu';
+            menu.setAttribute('role', 'listbox');
+            menu.hidden = true;
+
+            var optionButtons = [];
+            Array.prototype.forEach.call(selectEl.options, function (opt) {
+                var optBtn = document.createElement('button');
+                optBtn.type = 'button';
+                optBtn.className = 'discord-select-option';
+                optBtn.setAttribute('role', 'option');
+                optBtn.dataset.value = opt.value;
+
+                var lblSpan = document.createElement('span');
+                lblSpan.className = 'discord-select-option-label';
+                lblSpan.textContent = opt.textContent;
+                optBtn.appendChild(lblSpan);
+                optBtn.insertAdjacentHTML('beforeend', CHECK_SVG);
+
+                optBtn.addEventListener('click', function (ev) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    var changed = selectEl.value !== opt.value;
+                    selectEl.value = opt.value;
+                    syncThisSelect();
+                    closeAllDiscordSelects(null);
+                    trigger.focus();
+                    if (changed) {
+                        selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                });
+
+                optBtn.addEventListener('keydown', function (ev) {
+                    var idx = optionButtons.indexOf(optBtn);
+                    if (ev.key === 'ArrowDown') {
+                        ev.preventDefault();
+                        var next = optionButtons[(idx + 1) % optionButtons.length];
+                        if (next) { next.focus(); }
+                    } else if (ev.key === 'ArrowUp') {
+                        ev.preventDefault();
+                        var prev = optionButtons[(idx - 1 + optionButtons.length) % optionButtons.length];
+                        if (prev) { prev.focus(); }
+                    } else if (ev.key === 'Escape') {
+                        ev.preventDefault();
+                        closeAllDiscordSelects(null);
+                        trigger.focus();
+                    }
+                });
+
+                optionButtons.push(optBtn);
+                menu.appendChild(optBtn);
+            });
+
+            function syncThisSelect() {
+                var selectedOpt = selectEl.options[selectEl.selectedIndex] || selectEl.options[0];
+                valueSpan.textContent = selectedOpt ? selectedOpt.textContent : '';
+                optionButtons.forEach(function (btn) {
+                    var isSel = btn.dataset.value === selectEl.value;
+                    btn.classList.toggle('is-selected', isSel);
+                    btn.setAttribute('aria-selected', isSel ? 'true' : 'false');
+                });
+            }
+
+            trigger.addEventListener('click', function (ev) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                var willOpen = menu.hidden;
+                closeProfileDropdown();
+                closeAllDiscordSelects(willOpen ? wrap : null);
+                if (willOpen) {
+                    menu.hidden = false;
+                    wrap.classList.add('is-open');
+                    trigger.setAttribute('aria-expanded', 'true');
+                    var selectedBtn = menu.querySelector('.discord-select-option.is-selected') || optionButtons[0];
+                    if (selectedBtn) {
+                        selectedBtn.focus();
+                    }
+                } else {
+                    menu.hidden = true;
+                    wrap.classList.remove('is-open');
+                    trigger.setAttribute('aria-expanded', 'false');
+                }
+            });
+
+            selectEl.addEventListener('change', syncThisSelect);
+            syncThisSelect();
+            discordSelectSyncers.push(syncThisSelect);
+
+            wrap.appendChild(trigger);
+            wrap.appendChild(menu);
+        });
+    }
+
+    initDiscordSelects();
+
+    window.syncDiscordSelects = function () {
+        discordSelectSyncers.forEach(function (fn) {
+            fn();
+        });
+    };
+
+    document.addEventListener('click', function (ev) {
+        if (!ev.target.closest('.discord-select')) {
+            closeAllDiscordSelects(null);
+        }
+        if (!ev.target.closest('.profile-menu-wrap')) {
+            closeProfileDropdown();
+        }
+    });
+
+    document.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape') {
+            closeProfileDropdown();
+            closeAllDiscordSelects(null);
+            closeMobileDrawer();
+        }
+    });
+
+    // -------------------------------------------------------------------------
+    // Zones d'upload d'image personnalisées (glisser-déposer + réinitialisation)
+    // -------------------------------------------------------------------------
+    function formatFileSize(bytes) {
+        if (!bytes || bytes < 1024) {
+            return (bytes || 0) + ' o';
+        }
+        if (bytes < 1024 * 1024) {
+            return Math.round(bytes / 1024) + ' Ko';
+        }
+        return (bytes / (1024 * 1024)).toFixed(1).replace('.', ',') + ' Mo';
+    }
+
+    function syncFileDropzone(inputEl) {
+        if (!inputEl) {
+            return;
+        }
+        var zone = inputEl.closest('[data-file-dropzone]');
+        if (!zone) {
+            return;
+        }
+        var titleEl = zone.querySelector('.file-dropzone-title');
+        var subEl = zone.querySelector('.file-dropzone-sub');
+        var clearBtn = zone.querySelector('.file-dropzone-clear');
+        var file = inputEl.files && inputEl.files[0];
+
+        if (file) {
+            zone.classList.add('has-file');
+            if (titleEl) {
+                titleEl.textContent = file.name;
+            }
+            if (subEl) {
+                subEl.textContent = formatFileSize(file.size) + ' · prêt à envoyer';
+            }
+            if (clearBtn) {
+                clearBtn.hidden = false;
+            }
+        } else {
+            zone.classList.remove('has-file');
+            if (titleEl && zone.dataset.defaultTitle) {
+                titleEl.textContent = zone.dataset.defaultTitle;
+            }
+            if (subEl && subEl.dataset.defaultHint) {
+                subEl.textContent = subEl.dataset.defaultHint;
+            }
+            if (clearBtn) {
+                clearBtn.hidden = true;
+            }
+        }
+    }
+
+    document.querySelectorAll('[data-file-dropzone]').forEach(function (zone) {
+        var input = zone.querySelector('.file-dropzone-input');
+        var titleEl = zone.querySelector('.file-dropzone-title');
+        var clearBtn = zone.querySelector('.file-dropzone-clear');
+        if (!input) {
+            return;
+        }
+        if (titleEl) {
+            zone.dataset.defaultTitle = titleEl.textContent;
+        }
+
+        zone.addEventListener('click', function (ev) {
+            if (ev.target.closest('.file-dropzone-clear') || ev.target === input) {
+                return;
+            }
+            input.click();
+        });
+
+        ['dragenter', 'dragover'].forEach(function (evtName) {
+            zone.addEventListener(evtName, function (ev) {
+                ev.preventDefault();
+                zone.classList.add('is-dragover');
+            });
+        });
+
+        ['dragleave', 'drop'].forEach(function (evtName) {
+            zone.addEventListener(evtName, function (ev) {
+                ev.preventDefault();
+                zone.classList.remove('is-dragover');
+            });
+        });
+
+        zone.addEventListener('drop', function (ev) {
+            var dt = ev.dataTransfer;
+            if (!dt || !dt.files || dt.files.length === 0) {
+                return;
+            }
+            try {
+                var transfer = new DataTransfer();
+                transfer.items.add(dt.files[0]);
+                input.files = transfer.files;
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+            } catch (err) {
+                // Fallback si DataTransfer non constructible
+            }
+        });
+
+        input.addEventListener('change', function () {
+            syncFileDropzone(input);
+        });
+
+        if (clearBtn) {
+            clearBtn.addEventListener('click', function (ev) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                input.value = '';
+                syncFileDropzone(input);
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+        }
+
+        syncFileDropzone(input);
+    });
 
     // -------------------------------------------------------------------------
     // Repli propre si une image de jeu échoue à charger
@@ -571,7 +951,11 @@
     var removeAvatarBtn = document.getElementById('removeAvatarBtn');
 
     if (openProfileModal && profileModal) {
+        if (modalAvatarPreview && !modalAvatarPreview.dataset.initialHtml) {
+            modalAvatarPreview.dataset.initialHtml = modalAvatarPreview.innerHTML;
+        }
         openProfileModal.addEventListener('click', function () {
+            closeProfileDropdown();
             if (pseudoFeedback) {
                 pseudoFeedback.textContent = '';
                 pseudoFeedback.className = 'modal-feedback';
@@ -582,6 +966,11 @@
             }
             if (modalAvatarInput) {
                 modalAvatarInput.value = '';
+                syncFileDropzone(modalAvatarInput);
+            }
+            if (modalAvatarPreview && modalAvatarPreview.dataset.initialHtml) {
+                modalAvatarPreview.innerHTML = modalAvatarPreview.dataset.initialHtml;
+                modalAvatarPreview.querySelectorAll('img.avatar').forEach(attachAvatarFallback);
             }
             profileModal.showModal();
         });
@@ -592,6 +981,11 @@
         if (topName && detail.pseudo) {
             topName.textContent = detail.pseudo;
         }
+        document.querySelectorAll('[data-drawer-user-name]').forEach(function (el) {
+            if (detail.pseudo) {
+                el.textContent = detail.pseudo;
+            }
+        });
         if (profilePseudoInput && detail.pseudo) {
             profilePseudoInput.value = detail.pseudo;
         }
@@ -600,9 +994,16 @@
             topAvatar.innerHTML = detail.avatar_html;
             topAvatar.querySelectorAll('img.avatar').forEach(attachAvatarFallback);
         }
+        document.querySelectorAll('[data-drawer-user-avatar]').forEach(function (el) {
+            if (detail.avatar_html) {
+                el.innerHTML = detail.avatar_html;
+                el.querySelectorAll('img.avatar').forEach(attachAvatarFallback);
+            }
+        });
         if (modalAvatarPreview && detail.avatar_html) {
             var previewHtml = detail.avatar_html.replace('avatar-sm', 'avatar-xl');
             modalAvatarPreview.innerHTML = previewHtml;
+            modalAvatarPreview.dataset.initialHtml = previewHtml;
             modalAvatarPreview.querySelectorAll('img.avatar').forEach(attachAvatarFallback);
         }
         try {
@@ -656,6 +1057,10 @@
         modalAvatarInput.addEventListener('change', function () {
             var file = modalAvatarInput.files && modalAvatarInput.files[0];
             if (!file) {
+                if (modalAvatarPreview.dataset.initialHtml) {
+                    modalAvatarPreview.innerHTML = modalAvatarPreview.dataset.initialHtml;
+                    modalAvatarPreview.querySelectorAll('img.avatar').forEach(attachAvatarFallback);
+                }
                 return;
             }
             var reader = new FileReader();
@@ -1260,6 +1665,7 @@
             var fileField = document.getElementById('editGameFile');
             if (fileField) {
                 fileField.value = '';
+                syncFileDropzone(fileField);
             }
             if (editGameFeedback) {
                 editGameFeedback.textContent = '';

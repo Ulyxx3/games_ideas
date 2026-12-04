@@ -48,10 +48,7 @@ render_app_topbar($currentUser, $gamesCount, 'selecteur', $csrf);
                     </div>
                     <div class="tag-mode-controls">
                         <input type="search" class="tag-search-input" id="typeTagSearch" placeholder="Filtrer les genres...">
-                        <label class="tag-mode-switch">
-                            <input type="checkbox" id="typeTagModeAll">
-                            <span>Tous les tags (ET)</span>
-                        </label>
+                        <?php render_discord_switch('typeTagModeAll', 'Tous les tags (ET)', false); ?>
                         <button type="button" class="btn-link" id="clearTypeTagsBtn" hidden>Tout décocher</button>
                     </div>
                 </div>
@@ -81,25 +78,12 @@ render_app_topbar($currentUser, $gamesCount, 'selecteur', $csrf);
                 </div>
 
                 <div class="selector-options-row">
-                    <label class="tag-mode-switch">
-                        <input type="checkbox" id="includeSteamFamily" checked>
-                        <span>Inclure Famille Steam (avec alerte si plusieurs joueurs dépendent de la famille sur le même jeu)</span>
-                    </label>
-
-                    <label class="tag-mode-switch">
-                        <input type="checkbox" id="includeFreeGames" checked>
-                        <span>Considérer les jeux gratuits (0 €) comme disponibles pour tous</span>
-                    </label>
-
-                    <label class="tag-mode-switch">
-                        <input type="checkbox" id="includeFriendsPass" checked>
-                        <span>Friends Pass : 1 seule copie suffit à 2 joueurs (détection auto)</span>
-                    </label>
-
-                    <label class="tag-mode-switch">
-                        <input type="checkbox" id="strictNoDislike">
-                        <span>Exclure dès qu'une personne du vocal a voté « Pas intéressé »</span>
-                    </label>
+                    <?php
+                        render_discord_switch('includeSteamFamily', 'Inclure Famille Steam (avec alerte si plusieurs joueurs dépendent de la famille sur le même jeu)', true);
+                        render_discord_switch('includeFreeGames', 'Considérer les jeux gratuits (0 €) comme disponibles pour tous', true);
+                        render_discord_switch('includeFriendsPass', 'Friends Pass : 1 seule copie suffit à 2 joueurs (détection auto)', true);
+                        render_discord_switch('strictNoDislike', 'Exclure dès qu\'une personne du vocal a voté « Pas intéressé »', false);
+                    ?>
                 </div>
             </div>
         </section>

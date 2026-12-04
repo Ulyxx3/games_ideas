@@ -1,6 +1,6 @@
 <?php
 /**
- * Composants de mise en page partagés entre les pages (head, topbar, modales communes).
+ * Composants de mise en page partagés entre les pages (head, topbar, tiroir mobile, modales, contrôles UI).
  */
 
 if (basename($_SERVER['PHP_SELF'] ?? '') === 'layout.php') {
@@ -47,16 +47,31 @@ function render_page_head(string $title, string $csrf): void
 }
 
 /**
- * Affiche la barre supérieure Discord partagée entre les pages authentifiées.
+ * Affiche la barre supérieure Discord, le menu dropdown profil et le tiroir latéral mobile.
  */
 function render_app_topbar(array $currentUser, int $gamesCount, string $activePage, string $csrf): void
 {
+    $countLabel = $gamesCount . ' jeu' . ($gamesCount > 1 ? 'x' : '');
     ?>
     <header class="topbar">
         <div class="topbar-inner">
+            <button type="button"
+                    class="mobile-menu-btn"
+                    id="mobileMenuBtn"
+                    aria-label="Ouvrir le menu"
+                    aria-expanded="false"
+                    aria-controls="mobileDrawer">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                    <path d="M4 6h16M4 12h16M4 18h16"/>
+                </svg>
+            </button>
+
             <div class="brand">
-                <span class="brand-badge"><img src="assets/yoshi.png" alt="" class="brand-icon">Games Ideas</span>
-                <span class="games-count"><?= $gamesCount ?> jeu<?= $gamesCount > 1 ? 'x' : '' ?></span>
+                <a href="index.php" class="brand-badge">
+                    <img src="assets/yoshi.png" alt="" class="brand-icon">
+                    <span>Games Ideas</span>
+                </a>
+                <span class="games-count"><?= e($countLabel) ?></span>
             </div>
 
             <nav class="topbar-nav" aria-label="Navigation principale">
@@ -66,28 +81,186 @@ function render_app_topbar(array $currentUser, int $gamesCount, string $activePa
             </nav>
 
             <div class="topbar-actions">
-                <div class="current-user-pill">
-                    <span id="currentUserAvatar">
-                        <?= render_avatar_html($currentUser['avatar'], $currentUser['pseudo'], 'avatar-sm') ?>
-                    </span>
-                    <span class="current-user-name" id="currentUserName"><?= e($currentUser['pseudo']) ?></span>
+                <div class="profile-menu-wrap">
+                    <button type="button"
+                            class="profile-trigger"
+                            id="profileMenuTrigger"
+                            aria-haspopup="menu"
+                            aria-expanded="false"
+                            aria-controls="profileDropdown"
+                            aria-label="Menu du profil">
+                        <span id="currentUserAvatar">
+                            <?= render_avatar_html($currentUser['avatar'], $currentUser['pseudo'], 'avatar-sm') ?>
+                        </span>
+                        <span class="profile-trigger-name" id="currentUserName"><?= e($currentUser['pseudo']) ?></span>
+                        <svg class="profile-trigger-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M6 9l6 6 6-6"/>
+                        </svg>
+                    </button>
+
+                    <div class="discord-menu profile-dropdown" id="profileDropdown" role="menu" hidden>
+                        <button type="button" class="discord-menu-item" id="openProfileModal" role="menuitem">
+                            <span>Mon profil</span>
+                            <svg class="discord-menu-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                                <circle cx="12" cy="7" r="4"/>
+                            </svg>
+                        </button>
+
+                        <button type="button" class="discord-menu-item" id="themeToggle" role="menuitem" aria-label="Changer de thème">
+                            <span class="theme-label">Thème</span>
+                            <span class="theme-icon discord-menu-icon" aria-hidden="true"></span>
+                        </button>
+
+                        <form method="post" action="index.php" class="discord-menu-form">
+                            <input type="hidden" name="csrf_token" value="<?= e($csrf) ?>">
+                            <input type="hidden" name="action" value="switch_user">
+                            <button type="submit" class="discord-menu-item" role="menuitem">
+                                <span>Changer de profil</span>
+                                <svg class="discord-menu-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M16 3l4 4-4 4"/>
+                                    <path d="M20 7H9a4 4 0 0 0-4 4v1"/>
+                                    <path d="M8 21l-4-4 4-4"/>
+                                    <path d="M4 17h11a4 4 0 0 0 4-4v-1"/>
+                                </svg>
+                            </button>
+                        </form>
+
+                        <div class="discord-menu-divider" role="separator"></div>
+
+                        <form method="post" action="index.php" class="discord-menu-form">
+                            <input type="hidden" name="csrf_token" value="<?= e($csrf) ?>">
+                            <input type="hidden" name="action" value="lock_site">
+                            <button type="submit" class="discord-menu-item is-danger" role="menuitem">
+                                <span>Verrouiller le site</span>
+                                <svg class="discord-menu-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                                    <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                                </svg>
+                            </button>
+                        </form>
+                    </div>
                 </div>
-
-                <button type="button" class="btn btn-ghost" id="openProfileModal">Mon profil</button>
-
-                <form method="post" action="index.php" class="inline-form">
-                    <input type="hidden" name="csrf_token" value="<?= e($csrf) ?>">
-                    <input type="hidden" name="action" value="switch_user">
-                    <button type="submit" class="btn btn-ghost">Changer de profil</button>
-                </form>
-
-                <button type="button" class="btn btn-ghost" id="themeToggle" aria-label="Changer de thème">
-                    <span class="theme-icon" aria-hidden="true"></span>
-                    <span class="theme-label">Thème</span>
-                </button>
             </div>
         </div>
     </header>
+
+    <div class="mobile-drawer-backdrop" id="mobileDrawerBackdrop" hidden></div>
+    <aside class="mobile-drawer" id="mobileDrawer" aria-label="Menu de navigation" aria-hidden="true">
+        <div class="mobile-drawer-header">
+            <a href="index.php" class="brand-badge">
+                <img src="assets/yoshi.png" alt="" class="brand-icon">
+                <span>Games Ideas</span>
+            </a>
+            <span class="games-count"><?= e($countLabel) ?></span>
+            <button type="button" class="btn-icon" id="closeMobileDrawer" aria-label="Fermer le menu">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                    <path d="M18 6L6 18M6 6l12 12"/>
+                </svg>
+            </button>
+        </div>
+
+        <nav class="mobile-drawer-nav" aria-label="Pages du site">
+            <div class="drawer-section-label">Navigation</div>
+
+            <a href="index.php" class="drawer-nav-link<?= $activePage === 'index' ? ' is-active' : '' ?>">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="6" y1="12" x2="10" y2="12"/>
+                    <line x1="8" y1="10" x2="8" y2="14"/>
+                    <circle cx="15" cy="13" r="1"/>
+                    <circle cx="17" cy="11" r="1"/>
+                    <path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"/>
+                </svg>
+                <span>Liste &amp; votes</span>
+            </a>
+
+            <a href="classement.php" class="drawer-nav-link<?= $activePage === 'classement' ? ' is-active' : '' ?>">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M18 20V10"/>
+                    <path d="M12 20V4"/>
+                    <path d="M6 20v-6"/>
+                </svg>
+                <span>Classement &amp; filtres</span>
+            </a>
+
+            <a href="selecteur.php" class="drawer-nav-link<?= $activePage === 'selecteur' ? ' is-active' : '' ?>">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9"/>
+                    <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>
+                </svg>
+                <span>Sélecteur intelligent</span>
+            </a>
+        </nav>
+
+        <div class="mobile-drawer-footer">
+            <span data-drawer-user-avatar>
+                <?= render_avatar_html($currentUser['avatar'], $currentUser['pseudo'], 'avatar-sm') ?>
+            </span>
+            <div class="mobile-drawer-user-meta">
+                <span class="mobile-drawer-user-name" data-drawer-user-name><?= e($currentUser['pseudo']) ?></span>
+                <span class="mobile-drawer-user-sub">Connecté</span>
+            </div>
+        </div>
+    </aside>
+    <?php
+}
+
+/**
+ * Affiche un switch pilule façon Paramètres Discord.
+ */
+function render_discord_switch(string $id, string $label, bool $checked = false): void
+{
+    ?>
+    <label class="discord-switch">
+        <input type="checkbox" id="<?= e($id) ?>"<?= $checked ? ' checked' : '' ?>>
+        <span class="discord-switch-track" aria-hidden="true">
+            <span class="discord-switch-thumb">
+                <svg class="switch-icon-off" viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+                    <path d="M6 6l8 8M14 6l-8 8"/>
+                </svg>
+                <svg class="switch-icon-on" viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4.5 10.5l3.5 3.5 7.5-8"/>
+                </svg>
+            </span>
+        </span>
+        <span class="discord-switch-label"><?= e($label) ?></span>
+    </label>
+    <?php
+}
+
+/**
+ * Affiche une zone d'upload d'image stylisée avec glisser-déposer et bouton de réinitialisation.
+ */
+function render_file_dropzone(
+    string $id,
+    string $name,
+    string $hint = 'JPG, PNG, WebP ou GIF · max 8 Mo',
+    string $buttonLabel = 'Choisir une image'
+): void {
+    ?>
+    <div class="file-dropzone" data-file-dropzone>
+        <input type="file"
+               name="<?= e($name) ?>"
+               id="<?= e($id) ?>"
+               accept="image/jpeg,image/png,image/webp,image/gif"
+               class="file-dropzone-input">
+        <span class="file-dropzone-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17 8 12 3 7 8"/>
+                <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+        </span>
+        <span class="file-dropzone-text">
+            <span class="file-dropzone-title"><?= e($buttonLabel) ?></span>
+            <span class="file-dropzone-sub" data-default-hint="<?= e($hint) ?>"><?= e($hint) ?></span>
+        </span>
+        <button type="button"
+                class="btn-icon file-dropzone-clear"
+                aria-label="Retirer le fichier sélectionné"
+                title="Retirer le fichier"
+                hidden>✕</button>
+    </div>
     <?php
 }
 
@@ -123,10 +296,10 @@ function render_shared_modals(array $currentUser): void
                     <?= render_avatar_html($currentUser['avatar'], $currentUser['pseudo'], 'avatar-xl') ?>
                 </div>
 
-                <label class="field">
+                <div class="field">
                     <span>Nouvelle photo (compressée en 160×160)</span>
-                    <input type="file" name="avatar" accept="image/jpeg,image/png,image/webp,image/gif" id="modalAvatarInput">
-                </label>
+                    <?php render_file_dropzone('modalAvatarInput', 'avatar', 'Compressée en 160×160 · JPG, PNG, WebP, GIF', 'Choisir une photo'); ?>
+                </div>
 
                 <div class="modal-feedback" id="avatarFeedback"></div>
 

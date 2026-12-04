@@ -648,6 +648,9 @@
             if (interestEl) { interestEl.value = 'all'; }
             if (ownedEl) { ownedEl.value = 'all'; }
             if (priceEl) { priceEl.value = 'all'; }
+            if (typeof window.syncDiscordSelects === 'function') {
+                window.syncDiscordSelects();
+            }
             if (tagModeAllEl) { tagModeAllEl.checked = true; }
             if (tagFilterSearch) { tagFilterSearch.value = ''; }
             selectedPlayerIds = {};

@@ -371,10 +371,10 @@ render_page_head('Games Ideas — Votes entre potes', $csrf);
                             <span>Ton pseudo *</span>
                             <input type="text" name="pseudo" maxlength="60" minlength="2" placeholder="Ex : Ulysse" required>
                         </label>
-                        <label class="field">
+                        <div class="field">
                             <span>Photo de profil (optionnelle — compressée automatiquement)</span>
-                            <input type="file" name="avatar" accept="image/jpeg,image/png,image/webp,image/gif" id="createAvatarInput">
-                        </label>
+                            <?php render_file_dropzone('createAvatarInput', 'avatar', 'Optionnelle · compressée en 160×160', 'Choisir une photo'); ?>
+                        </div>
                     </div>
                 </div>
 
@@ -589,10 +589,10 @@ render_page_head('Games Ideas — Votes entre potes', $csrf);
                 </label>
 
                 <div class="form-grid-2">
-                    <label class="field">
+                    <div class="field">
                         <span>Uploader une image (compressée)</span>
-                        <input type="file" name="image_file" accept="image/jpeg,image/png,image/webp,image/gif" id="addGameFileInput">
-                    </label>
+                        <?php render_file_dropzone('addGameFileInput', 'image_file', 'Compressée en 800×450 · glisser-déposer ou cliquer', 'Choisir une image'); ?>
+                    </div>
 
                     <label class="field">
                         <span>Ou coller l'URL d'une image (optionnel)</span>
@@ -712,10 +712,10 @@ render_page_head('Games Ideas — Votes entre potes', $csrf);
                     <input type="text" name="image_url" id="editGameImageUrl" placeholder="https://... ou vide pour retirer">
                 </label>
 
-                <label class="field">
+                <div class="field">
                     <span>Ou remplacer par un nouveau fichier (compressé)</span>
-                    <input type="file" name="image_file" id="editGameFile" accept="image/jpeg,image/png,image/webp,image/gif">
-                </label>
+                    <?php render_file_dropzone('editGameFile', 'image_file', 'Remplace l\'image actuelle (compressée 800×450)', 'Remplacer l\'image'); ?>
+                </div>
 
                 <div class="modal-feedback" id="editGameFeedback"></div>
 

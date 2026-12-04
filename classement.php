@@ -32,7 +32,7 @@ render_app_topbar($currentUser, $gamesCount, 'classement', $csrf);
 
                 <label class="field">
                     <span>Trier par</span>
-                    <select id="filterSort">
+                    <select id="filterSort" data-discord-select>
                         <option value="most_interested">Plus d'intéressés</option>
                         <option value="net_score">Meilleur score (👍 − 👎)</option>
                         <option value="most_access">Plus de personnes qui l'ont (Possédé + Famille)</option>
@@ -46,7 +46,7 @@ render_app_topbar($currentUser, $gamesCount, 'classement', $csrf);
 
                 <label class="field">
                     <span>Intérêt</span>
-                    <select id="filterInterest">
+                    <select id="filterInterest" data-discord-select>
                         <option value="all">Tous</option>
                         <option value="min_1_interested">Au moins 1 intéressé (👍 ou 🤔)</option>
                         <option value="all_selected_interested">Tout le monde est intéressé (👍 ou 🤔)</option>
@@ -61,7 +61,7 @@ render_app_topbar($currentUser, $gamesCount, 'classement', $csrf);
 
                 <label class="field">
                     <span>Possession / Famille Steam</span>
-                    <select id="filterOwned">
+                    <select id="filterOwned" data-discord-select>
                         <option value="all">Tous</option>
                         <option value="min_1_access">Au moins 1 personne l'a (ou Famille)</option>
                         <option value="all_selected_access">Tout le monde l'a (ou Famille)</option>
@@ -74,7 +74,7 @@ render_app_topbar($currentUser, $gamesCount, 'classement', $csrf);
 
                 <label class="field">
                     <span>Prix</span>
-                    <select id="filterPrice">
+                    <select id="filterPrice" data-discord-select>
                         <option value="all">Tous</option>
                         <option value="free">Gratuit uniquement</option>
                         <option value="paid">Payant uniquement</option>
@@ -95,10 +95,7 @@ render_app_topbar($currentUser, $gamesCount, 'classement', $csrf);
                     <span class="filter-block-title">Tags</span>
                     <div class="tag-mode-controls">
                         <input type="search" class="tag-search-input" id="tagFilterSearch" placeholder="Filtrer les tags...">
-                        <label class="tag-mode-switch">
-                            <input type="checkbox" id="tagModeAll" checked>
-                            <span>Tous (ET)</span>
-                        </label>
+                        <?php render_discord_switch('tagModeAll', 'Tous (ET)', true); ?>
                         <button type="button" class="btn-link" id="clearTagsBtn" hidden>Tout décocher</button>
                     </div>
                 </div>
