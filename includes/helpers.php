@@ -553,7 +553,32 @@ function render_voter_chips(array $voters, bool $showOwnedBadge = true): string
 }
 
 /**
- * Génère le HTML complet de la colonne de gauche (qui a voté sur le jeu).
+ * Génère les pastilles compactes (avatar entouré d'un cercle coloré) pour la vue réduite.
+ */
+function render_voter_rings(array $voters, string $ringClass, string $opinionLabel): string
+{
+    $html = '';
+    foreach ($voters as $v) {
+        $title = $v['pseudo'] . ' — ' . $opinionLabel;
+        if ($v['owned'] === 1) {
+            $title .= ' · Possède le jeu';
+        } elseif ($v['owned'] === 2) {
+            $title .= ' · Famille Steam';
+        }
+        $html .= '<span class="voter-ring ' . e($ringClass) . '" title="' . e($title) . '">';
+        $html .= render_avatar_html($v['avatar'], $v['pseudo'], 'avatar-sm');
+        if ($v['owned'] === 1) {
+            $html .= '<span class="voter-ring-dot voter-ring-dot-owned" aria-hidden="true"></span>';
+        } elseif ($v['owned'] === 2) {
+            $html .= '<span class="voter-ring-dot voter-ring-dot-family" aria-hidden="true"></span>';
+        }
+        $html .= '</span>';
+    }
+    return $html;
+}
+
+/**
+ * Génère le HTML complet de la colonne de gauche (vue compacte cliquable + détail dépliable).
  */
 function render_voters_html(array $votersData): string
 {
@@ -566,7 +591,17 @@ function render_voters_html(array $votersData): string
         return '<p class="voters-empty">Aucun vote pour l\'instant.</p>';
     }
 
-    $html = '';
+    $html = '<button type="button" class="voters-compact-trigger" data-voters-toggle aria-expanded="false" title="Cliquer pour afficher ou masquer le détail des votes">';
+    $html .= '<span class="voters-ring-list">';
+    $html .= render_voter_rings($interested, 'voter-ring-yes', 'Intéressé');
+    $html .= render_voter_rings($maybe, 'voter-ring-maybe', 'Moyennement intéressé');
+    $html .= render_voter_rings($notInterested, 'voter-ring-no', 'Pas intéressé');
+    $html .= render_voter_rings($ownedOnly, 'voter-ring-owned', 'Possède / Famille');
+    $html .= '</span>';
+    $html .= '<span class="voters-expand-hint"><span class="voters-expand-text">Détails</span><svg class="voters-expand-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span>';
+    $html .= '</button>';
+
+    $html .= '<div class="voters-details" hidden>';
 
     if (!empty($interested)) {
         $html .= '<div class="voter-group voter-group-yes">';
@@ -595,6 +630,8 @@ function render_voters_html(array $votersData): string
         $html .= render_voter_chips($ownedOnly, true);
         $html .= '</div>';
     }
+
+    $html .= '</div>';
 
     return $html;
 }

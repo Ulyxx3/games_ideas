@@ -615,20 +615,30 @@
                 updateVoteUI(controlsEl, data.interested, data.owned);
             }
 
-            var votersPanel = document.querySelector('[data-voters-panel="' + gameId + '"] .voters-content');
-            if (votersPanel) {
-                votersPanel.innerHTML = data.voters_html;
-                votersPanel.querySelectorAll('img.avatar').forEach(attachAvatarFallback);
+            var votersPanel = document.querySelector('[data-voters-panel="' + gameId + '"]');
+            var votersContent = votersPanel ? votersPanel.querySelector('.voters-content') : null;
+            if (votersContent) {
+                var wasExpanded = votersPanel.classList.contains('is-expanded');
+                votersContent.innerHTML = data.voters_html;
+                votersContent.querySelectorAll('img.avatar').forEach(attachAvatarFallback);
+
+                var newDetails = votersContent.querySelector('.voters-details');
+                var newTrigger = votersContent.querySelector('[data-voters-toggle]');
+                if (wasExpanded && newDetails && newTrigger) {
+                    newDetails.hidden = false;
+                    newTrigger.setAttribute('aria-expanded', 'true');
+                    var expandText = newTrigger.querySelector('.voters-expand-text');
+                    if (expandText) {
+                        expandText.textContent = 'Réduire';
+                    }
+                } else {
+                    votersPanel.classList.remove('is-expanded');
+                }
             }
 
             var gameRow = controlsEl.closest('.game-row');
             if (gameRow && hideVotedActive) {
-                var hasVoteNow = data.interested !== null;
-                gameRow.classList.toggle('is-just-voted', hasVoteNow);
-                var rehideBtn = gameRow.querySelector('.btn-rehide-card');
-                if (rehideBtn) {
-                    rehideBtn.hidden = !hasVoteNow;
-                }
+                gameRow.classList.toggle('is-just-voted', data.interested !== null);
             }
             syncHideVotedControls();
 
@@ -744,10 +754,6 @@
         document.querySelectorAll('.game-row').forEach(function (row) {
             if (resetJustVoted) {
                 row.classList.remove('is-just-voted');
-                var rehideBtn = row.querySelector('.btn-rehide-card');
-                if (rehideBtn) {
-                    rehideBtn.hidden = true;
-                }
             }
 
             var ctrl = row.querySelector('.vote-controls');
@@ -814,13 +820,19 @@
     }
 
     document.addEventListener('click', function (ev) {
-        var rehideCardBtn = ev.target.closest('.btn-rehide-card');
-        if (rehideCardBtn) {
-            var rowToHide = rehideCardBtn.closest('.game-row');
-            if (rowToHide) {
-                rowToHide.classList.remove('is-just-voted');
-                rehideCardBtn.hidden = true;
-                applyIndexFilters(false);
+        var votersToggle = ev.target.closest('[data-voters-toggle]');
+        if (votersToggle) {
+            var panel = votersToggle.closest('.voters-panel');
+            var details = panel ? panel.querySelector('.voters-details') : null;
+            if (panel && details) {
+                var nextExpanded = details.hidden;
+                details.hidden = !nextExpanded;
+                panel.classList.toggle('is-expanded', nextExpanded);
+                votersToggle.setAttribute('aria-expanded', nextExpanded ? 'true' : 'false');
+                var hintText = votersToggle.querySelector('.voters-expand-text');
+                if (hintText) {
+                    hintText.textContent = nextExpanded ? 'Réduire' : 'Détails';
+                }
             }
             return;
         }

@@ -481,42 +481,54 @@ render_page_head('Games Ideas — Votes entre potes', $csrf);
                          data-owned="<?= (string) $myOwned ?>">
                         <div class="panel-mini-title">Ton vote</div>
 
-                        <button type="button"
-                                class="vote-btn vote-btn-yes <?= $myInterested === 1 ? 'is-active' : '' ?>"
-                                data-vote-interest="1"
-                                aria-pressed="<?= $myInterested === 1 ? 'true' : 'false' ?>">
-                            👍 Intéressé
-                        </button>
+                        <div class="vote-interest-row">
+                            <button type="button"
+                                    class="vote-btn vote-btn-yes <?= $myInterested === 1 ? 'is-active' : '' ?>"
+                                    data-vote-interest="1"
+                                    title="Intéressé"
+                                    aria-label="Intéressé"
+                                    aria-pressed="<?= $myInterested === 1 ? 'true' : 'false' ?>">
+                                <span class="vote-emoji" aria-hidden="true">👍</span>
+                                <span class="vote-label">Intéressé</span>
+                            </button>
 
-                        <button type="button"
-                                class="vote-btn vote-btn-maybe <?= $myInterested === 2 ? 'is-active' : '' ?>"
-                                data-vote-interest="2"
-                                aria-pressed="<?= $myInterested === 2 ? 'true' : 'false' ?>">
-                            🤔 Moyennement intéressé
-                        </button>
+                            <button type="button"
+                                    class="vote-btn vote-btn-maybe <?= $myInterested === 2 ? 'is-active' : '' ?>"
+                                    data-vote-interest="2"
+                                    title="Moyennement intéressé"
+                                    aria-label="Moyennement intéressé"
+                                    aria-pressed="<?= $myInterested === 2 ? 'true' : 'false' ?>">
+                                <span class="vote-emoji" aria-hidden="true">🤔</span>
+                                <span class="vote-label">Moyennement intéressé</span>
+                            </button>
 
-                        <button type="button"
-                                class="vote-btn vote-btn-no <?= $myInterested === 0 ? 'is-active' : '' ?>"
-                                data-vote-interest="0"
-                                aria-pressed="<?= $myInterested === 0 ? 'true' : 'false' ?>">
-                            👎 Pas intéressé
-                        </button>
+                            <button type="button"
+                                    class="vote-btn vote-btn-no <?= $myInterested === 0 ? 'is-active' : '' ?>"
+                                    data-vote-interest="0"
+                                    title="Pas intéressé"
+                                    aria-label="Pas intéressé"
+                                    aria-pressed="<?= $myInterested === 0 ? 'true' : 'false' ?>">
+                                <span class="vote-emoji" aria-hidden="true">👎</span>
+                                <span class="vote-label">Pas intéressé</span>
+                            </button>
+                        </div>
 
-                        <button type="button"
-                                class="vote-btn vote-btn-owned <?= $myOwned === 1 ? 'is-active' : '' ?>"
-                                data-vote-owned="1"
-                                aria-pressed="<?= $myOwned === 1 ? 'true' : 'false' ?>">
-                            <?= $myOwned === 1 ? '✅ J\'ai le jeu' : '⬜ J\'ai le jeu' ?>
-                        </button>
+                        <div class="vote-owned-row">
+                            <button type="button"
+                                    class="vote-btn vote-btn-owned <?= $myOwned === 1 ? 'is-active' : '' ?>"
+                                    data-vote-owned="1"
+                                    aria-pressed="<?= $myOwned === 1 ? 'true' : 'false' ?>">
+                                <?= $myOwned === 1 ? '✅ J\'ai le jeu' : '⬜ J\'ai le jeu' ?>
+                            </button>
 
-                        <button type="button"
-                                class="vote-btn vote-btn-family <?= $myOwned === 2 ? 'is-active' : '' ?>"
-                                data-vote-owned="2"
-                                aria-pressed="<?= $myOwned === 2 ? 'true' : 'false' ?>">
-                            <?= $myOwned === 2 ? '✅ Famille Steam' : '⬜ Famille Steam' ?>
-                        </button>
+                            <button type="button"
+                                    class="vote-btn vote-btn-family <?= $myOwned === 2 ? 'is-active' : '' ?>"
+                                    data-vote-owned="2"
+                                    aria-pressed="<?= $myOwned === 2 ? 'true' : 'false' ?>">
+                                <?= $myOwned === 2 ? '✅ Famille Steam' : '⬜ Famille Steam' ?>
+                            </button>
+                        </div>
 
-                        <button type="button" class="btn btn-ghost btn-sm btn-rehide-card" hidden>Masquer cette carte</button>
                         <div class="vote-status" aria-live="polite"></div>
                     </div>
                 </article>

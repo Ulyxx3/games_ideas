@@ -1434,6 +1434,108 @@ code {
     font-style: italic;
 }
 
+.voters-compact-trigger {
+    width: 100%;
+    padding: 0;
+    border: none;
+    background: transparent;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.48rem;
+    text-align: left;
+    cursor: pointer;
+}
+
+.voters-ring-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.42rem;
+    align-items: center;
+}
+
+.voter-ring {
+    position: relative;
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 50%;
+    border: 2.5px solid transparent;
+    transition: transform 0.12s ease;
+}
+
+.voters-compact-trigger:hover .voter-ring {
+    transform: scale(1.04);
+}
+
+.voter-ring-yes {
+    border-color: var(--yes);
+}
+
+.voter-ring-maybe {
+    border-color: var(--maybe);
+}
+
+.voter-ring-no {
+    border-color: var(--no);
+}
+
+.voter-ring-owned {
+    border-color: var(--owned);
+    border-style: dashed;
+}
+
+.voter-ring-dot {
+    position: absolute;
+    right: -1px;
+    bottom: -1px;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    border: 2px solid var(--surface);
+}
+
+.voter-ring-dot-owned {
+    background: var(--owned);
+}
+
+.voter-ring-dot-family {
+    background: var(--family);
+}
+
+.voters-expand-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    transition: color 0.12s ease;
+}
+
+.voters-compact-trigger:hover .voters-expand-hint {
+    color: var(--text);
+}
+
+.voters-expand-chevron {
+    transition: transform 0.16s ease;
+}
+
+.voters-panel.is-expanded .voters-expand-chevron {
+    transform: rotate(180deg);
+}
+
+.voters-details {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    padding-top: 0.55rem;
+    border-top: 1px solid var(--border);
+}
+
+.voters-details[hidden] {
+    display: none;
+}
+
 .voter-group-title {
     font-size: 0.74rem;
     font-weight: 700;
@@ -1685,8 +1787,18 @@ code {
     gap: 0.45rem;
 }
 
+.vote-interest-row,
+.vote-owned-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
 .vote-btn {
     width: 100%;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.42rem;
     padding: 0.52rem 0.7rem;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
@@ -1722,7 +1834,7 @@ code {
     color: var(--no);
 }
 
-.vote-btn-owned {
+.vote-owned-row {
     margin-top: 0.3rem;
 }
 
@@ -1736,11 +1848,6 @@ code {
     background: var(--family-soft);
     border-color: var(--family);
     color: var(--family);
-}
-
-.btn-rehide-card {
-    margin-top: 0.25rem;
-    width: 100%;
 }
 
 .vote-status {
@@ -2702,18 +2809,27 @@ code {
 
     .vote-controls {
         order: 2;
+        display: flex;
+        flex-direction: column;
+        gap: 0.45rem;
+    }
+
+    .vote-interest-row {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0.4rem;
+    }
+
+    .vote-owned-row {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        align-items: center;
-    }
-
-    .vote-controls .panel-mini-title,
-    .vote-controls .vote-status {
-        grid-column: 1 / -1;
-    }
-
-    .vote-btn-owned {
+        gap: 0.4rem;
         margin-top: 0;
+    }
+
+    .vote-controls .vote-btn {
+        justify-content: center;
+        text-align: center;
     }
 
     .voters-panel {
@@ -2778,6 +2894,25 @@ code {
 }
 
 @media (max-width: 760px) {
+    .vote-controls {
+        padding: 0.7rem 0.8rem;
+    }
+
+    .vote-interest-row .vote-label {
+        display: none;
+    }
+
+    .vote-interest-row .vote-btn {
+        padding: 0.48rem 0.25rem;
+        font-size: 1.25rem;
+        line-height: 1.1;
+    }
+
+    .vote-owned-row .vote-btn {
+        padding: 0.46rem 0.45rem;
+        font-size: 0.8rem;
+    }
+
     .rank-card {
         grid-template-columns: 1fr;
     }
@@ -2796,10 +2931,6 @@ code {
 
 @media (max-width: 600px) {
     .form-grid-2 {
-        grid-template-columns: 1fr;
-    }
-
-    .vote-controls {
         grid-template-columns: 1fr;
     }
 
