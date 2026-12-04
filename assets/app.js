@@ -622,15 +622,9 @@
                 votersContent.innerHTML = data.voters_html;
                 votersContent.querySelectorAll('img.avatar').forEach(attachAvatarFallback);
 
-                var newDetails = votersContent.querySelector('.voters-details');
-                var newTrigger = votersContent.querySelector('[data-voters-toggle]');
-                if (wasExpanded && newDetails && newTrigger) {
-                    newDetails.hidden = false;
+                var newTrigger = votersContent.querySelector('.voters-compact-trigger');
+                if (wasExpanded && newTrigger) {
                     newTrigger.setAttribute('aria-expanded', 'true');
-                    var expandText = newTrigger.querySelector('.voters-expand-text');
-                    if (expandText) {
-                        expandText.textContent = 'Réduire';
-                    }
                 } else {
                     votersPanel.classList.remove('is-expanded');
                 }
@@ -689,7 +683,10 @@
     var listSearchInput = document.getElementById('listSearch');
     var clearListSearchBtn = document.getElementById('clearListSearchBtn');
     var noSearchResultsNotice = document.getElementById('noSearchResultsNotice');
-    var toggleHideVotedBtn = document.getElementById('toggleHideVotedBtn');
+    var toggleHideVotedInput = document.getElementById('toggleHideVotedInput');
+    var toggleHideVotedLabel = toggleHideVotedInput
+        ? toggleHideVotedInput.closest('.discord-switch').querySelector('.discord-switch-label')
+        : null;
     var reapplyHideVotedBtn = document.getElementById('reapplyHideVotedBtn');
     var allVotedNotice = document.getElementById('allVotedNotice');
     var showAllGamesBtn = document.getElementById('showAllGamesBtn');
@@ -720,15 +717,11 @@
     }
 
     function syncHideVotedControls() {
-        if (toggleHideVotedBtn) {
+        if (toggleHideVotedInput) {
             var unvoted = countUnvotedGames();
-            toggleHideVotedBtn.classList.toggle('is-active', hideVotedActive);
-            toggleHideVotedBtn.setAttribute('aria-pressed', hideVotedActive ? 'true' : 'false');
-
-            if (hideVotedActive) {
-                toggleHideVotedBtn.textContent = '✓ Non votés uniquement (' + unvoted + ')';
-            } else {
-                toggleHideVotedBtn.textContent = '👁️ Masquer déjà votés (' + unvoted + ' restant' + (unvoted > 1 ? 's' : '') + ')';
+            toggleHideVotedInput.checked = hideVotedActive;
+            if (toggleHideVotedLabel) {
+                toggleHideVotedLabel.textContent = 'Masquer déjà votés (' + unvoted + ' restant' + (unvoted > 1 ? 's' : '') + ')';
             }
         }
 
@@ -796,9 +789,10 @@
         });
     }
 
-    if (toggleHideVotedBtn) {
-        toggleHideVotedBtn.addEventListener('click', function () {
-            hideVotedActive = !hideVotedActive;
+    if (toggleHideVotedInput) {
+        toggleHideVotedInput.checked = hideVotedActive;
+        toggleHideVotedInput.addEventListener('change', function () {
+            hideVotedActive = !!toggleHideVotedInput.checked;
             persistHideVoted();
             applyIndexFilters(true);
         });
@@ -822,16 +816,16 @@
     document.addEventListener('click', function (ev) {
         var votersToggle = ev.target.closest('[data-voters-toggle]');
         if (votersToggle) {
+            if (window.matchMedia && !window.matchMedia('(max-width: 960px)').matches) {
+                return;
+            }
             var panel = votersToggle.closest('.voters-panel');
-            var details = panel ? panel.querySelector('.voters-details') : null;
-            if (panel && details) {
-                var nextExpanded = details.hidden;
-                details.hidden = !nextExpanded;
+            if (panel) {
+                var nextExpanded = !panel.classList.contains('is-expanded');
                 panel.classList.toggle('is-expanded', nextExpanded);
-                votersToggle.setAttribute('aria-expanded', nextExpanded ? 'true' : 'false');
-                var hintText = votersToggle.querySelector('.voters-expand-text');
-                if (hintText) {
-                    hintText.textContent = nextExpanded ? 'Réduire' : 'Détails';
+                var compactTrig = panel.querySelector('.voters-compact-trigger');
+                if (compactTrig) {
+                    compactTrig.setAttribute('aria-expanded', nextExpanded ? 'true' : 'false');
                 }
             }
             return;

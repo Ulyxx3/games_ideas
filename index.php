@@ -399,7 +399,7 @@ render_page_head('Games Ideas — Votes entre potes', $csrf);
             <div class="page-intro-actions">
                 <input type="search" class="index-search-input" id="listSearch" placeholder="Rechercher un jeu ou tag..." aria-label="Rechercher un jeu">
                 <button type="button" class="btn btn-ghost btn-sm" id="reapplyHideVotedBtn" hidden>Masquer les nouveaux votés</button>
-                <button type="button" class="btn btn-secondary" id="toggleHideVotedBtn" aria-pressed="false">👁️ Masquer déjà votés</button>
+                <?php render_discord_switch('toggleHideVotedInput', 'Masquer déjà votés', false); ?>
                 <a href="#add-game" class="btn btn-primary">+ Ajouter un jeu</a>
             </div>
         </div>

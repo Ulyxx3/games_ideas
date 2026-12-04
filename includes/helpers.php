@@ -601,7 +601,7 @@ function render_voters_html(array $votersData): string
     $html .= '<span class="voters-expand-hint"><span class="voters-expand-text">Détails</span><svg class="voters-expand-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span>';
     $html .= '</button>';
 
-    $html .= '<div class="voters-details" hidden>';
+    $html .= '<div class="voters-details" data-voters-toggle>';
 
     if (!empty($interested)) {
         $html .= '<div class="voter-group voter-group-yes">';
@@ -631,6 +631,7 @@ function render_voters_html(array $votersData): string
         $html .= '</div>';
     }
 
+    $html .= '<button type="button" class="voters-collapse-hint" data-voters-toggle><span>Réduire</span><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 15l-6-6-6 6"/></svg></button>';
     $html .= '</div>';
 
     return $html;
