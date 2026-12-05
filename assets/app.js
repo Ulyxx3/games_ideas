@@ -242,8 +242,10 @@
             function syncThisSelect() {
                 var selectedOpt = selectEl.options[selectEl.selectedIndex] || selectEl.options[0];
                 valueSpan.textContent = selectedOpt ? selectedOpt.textContent : '';
-                optionButtons.forEach(function (btn) {
+                optionButtons.forEach(function (btn, idx) {
+                    var nativeOpt = selectEl.options[idx];
                     var isSel = btn.dataset.value === selectEl.value;
+                    btn.disabled = !!(nativeOpt && nativeOpt.disabled);
                     btn.classList.toggle('is-selected', isSel);
                     btn.setAttribute('aria-selected', isSel ? 'true' : 'false');
                 });
@@ -814,6 +816,28 @@
     }
 
     document.addEventListener('click', function (ev) {
+        var adminLoginBtn = ev.target.closest('.js-admin-login-trigger');
+        if (adminLoginBtn) {
+            var adminModal = document.getElementById('adminLoginModal');
+            var adminUidInput = document.getElementById('adminLoginUserId');
+            var adminTitle = document.getElementById('adminLoginTitle');
+            var adminPassInput = document.getElementById('adminPasswordInput');
+            if (adminModal && adminUidInput && typeof adminModal.showModal === 'function') {
+                adminUidInput.value = adminLoginBtn.dataset.userId || '';
+                if (adminTitle) {
+                    adminTitle.textContent = 'Connexion — ' + (adminLoginBtn.dataset.pseudo || 'Admin');
+                }
+                if (adminPassInput) {
+                    adminPassInput.value = '';
+                }
+                adminModal.showModal();
+                if (adminPassInput) {
+                    adminPassInput.focus();
+                }
+            }
+            return;
+        }
+
         var votersToggle = ev.target.closest('[data-voters-toggle]');
         if (votersToggle) {
             if (window.matchMedia && !window.matchMedia('(max-width: 960px)').matches) {
@@ -941,6 +965,9 @@
             confirmCancelBtn.focus();
         });
     }
+
+    window.askConfirm = askConfirm;
+    window.postApi = postApi;
 
     // -------------------------------------------------------------------------
     // Modal : Mon profil (modifier pseudo et photo de profil)

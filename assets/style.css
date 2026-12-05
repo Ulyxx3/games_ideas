@@ -466,8 +466,15 @@ code {
     font-size: 0.87rem;
     font-weight: 500;
     text-align: left;
+    text-decoration: none;
     cursor: pointer;
     transition: background-color 0.1s ease, color 0.1s ease;
+}
+
+.discord-menu-item.is-active-item {
+    color: var(--text);
+    background: var(--accent-soft);
+    font-weight: 600;
 }
 
 .discord-menu-item:hover,
@@ -954,6 +961,12 @@ code {
     text-align: left;
     cursor: pointer;
     transition: background-color 0.1s ease, color 0.1s ease;
+}
+
+.discord-select-option:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    pointer-events: none;
 }
 
 .discord-select-option:hover,
@@ -2979,6 +2992,146 @@ code {
 .footer-github-link:hover {
     color: var(--text);
     opacity: 1;
+}
+
+/* ============================================================================
+   Administration des règles
+   ============================================================================ */
+.admin-section {
+    margin-bottom: 1.25rem;
+}
+
+.admin-section h2 {
+    margin-bottom: 0.9rem;
+    font-size: 1.12rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.admin-form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+    gap: 0.9rem;
+}
+
+.admin-rules-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+}
+
+.admin-rules-list[hidden] {
+    display: none;
+}
+
+.admin-rule-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface-muted);
+    transition: opacity 0.15s ease, border-color 0.15s ease;
+}
+
+.admin-rule-card.is-disabled {
+    opacity: 0.58;
+}
+
+.admin-rule-main {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    min-width: 0;
+}
+
+.admin-rule-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.rule-badge {
+    font-size: 0.74rem;
+    font-weight: 700;
+    padding: 0.16rem 0.52rem;
+    border-radius: var(--radius-sm);
+}
+
+.rule-badge-hide {
+    background: var(--no-soft);
+    color: var(--no);
+}
+
+.rule-badge-exclude {
+    background: var(--maybe-soft);
+    color: var(--maybe);
+}
+
+.rule-badge-bonus {
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
+.rule-badge-mult {
+    background: var(--family-soft);
+    color: var(--family);
+}
+
+.rule-badge-force {
+    background: var(--owned-soft);
+    color: var(--owned);
+}
+
+.admin-rule-target {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.14rem 0.5rem;
+    border-radius: 999px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.admin-rule-game {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: var(--text);
+}
+
+.admin-rule-effect {
+    font-size: 0.84rem;
+    color: var(--text-normal);
+}
+
+.admin-rule-note {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+}
+
+.admin-rule-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    flex-shrink: 0;
+}
+
+@media (max-width: 760px) {
+    .admin-rule-card {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .admin-rule-actions {
+        width: 100%;
+        justify-content: space-between;
+    }
 }
 
 @media (max-width: 760px) {

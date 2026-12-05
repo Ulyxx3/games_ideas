@@ -107,6 +107,15 @@ function render_app_topbar(array $currentUser, int $gamesCount, string $activePa
                             </svg>
                         </button>
 
+                        <?php if (is_current_session_admin()): ?>
+                            <a href="admin.php" class="discord-menu-item<?= $activePage === 'admin' ? ' is-active-item' : '' ?>" role="menuitem">
+                                <span>Administration</span>
+                                <svg class="discord-menu-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                                </svg>
+                            </a>
+                        <?php endif; ?>
+
                         <button type="button" class="discord-menu-item" id="themeToggle" role="menuitem" aria-label="Changer de thème">
                             <span class="theme-label">Thème</span>
                             <span class="theme-icon discord-menu-icon" aria-hidden="true"></span>
@@ -190,6 +199,15 @@ function render_app_topbar(array $currentUser, int $gamesCount, string $activePa
                 </svg>
                 <span>Sélecteur intelligent</span>
             </a>
+
+            <?php if (is_current_session_admin()): ?>
+                <a href="admin.php" class="drawer-nav-link<?= $activePage === 'admin' ? ' is-active' : '' ?>">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                    </svg>
+                    <span>Administration</span>
+                </a>
+            <?php endif; ?>
         </nav>
 
         <div class="mobile-drawer-footer">

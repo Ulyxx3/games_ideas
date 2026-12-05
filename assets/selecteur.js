@@ -18,6 +18,7 @@
     var tags = Array.isArray(data.tags) ? data.tags : [];
     var games = Array.isArray(data.games) ? data.games : [];
     var votes = Array.isArray(data.votes) ? data.votes : [];
+    var rules = Array.isArray(data.rules) ? data.rules : [];
 
     var usersById = {};
     users.forEach(function (u) {
@@ -434,8 +435,33 @@
 
         var eligible = [];
 
+        function ruleMatchesGame(rule, game) {
+            if (rule.game_id !== null && rule.game_id !== undefined && Number(rule.game_id) > 0) {
+                return Number(rule.game_id) === Number(game.id);
+            }
+            var pattern = normalizeSearch(rule.title_pattern || '');
+            return pattern !== '' && normalizeSearch(game.title).indexOf(pattern) !== -1;
+        }
+
+        function ruleAppliesToVocal(rule) {
+            return rule.user_id === null || rule.user_id === undefined || !!selectedVocalIds[Number(rule.user_id)];
+        }
+
         games.forEach(function (g) {
             if (excludedGameIds[g.id]) {
+                return;
+            }
+
+            var blockedByRule = rules.some(function (r) {
+                if (r.rule_type === 'hide_and_exclude') {
+                    return r.user_id !== null && !!selectedVocalIds[Number(r.user_id)] && ruleMatchesGame(r, g);
+                }
+                if (r.rule_type === 'exclude_wheel') {
+                    return ruleAppliesToVocal(r) && ruleMatchesGame(r, g);
+                }
+                return false;
+            });
+            if (blockedByRule) {
                 return;
             }
 
@@ -466,11 +492,21 @@
 
             vocalUsers.forEach(function (u) {
                 var v = gVotes[u.id] || { interested: null, owned: 0 };
-                if (v.interested === 1) {
+                var effectiveInterested = v.interested;
+
+                for (var ri = 0; ri < rules.length; ri++) {
+                    var r = rules[ri];
+                    if (r.rule_type === 'force_interest' && Number(r.user_id) === Number(u.id) && ruleMatchesGame(r, g)) {
+                        effectiveInterested = Number(r.weight_value);
+                        break;
+                    }
+                }
+
+                if (effectiveInterested === 1) {
                     yesUsers.push(u);
-                } else if (v.interested === 2) {
+                } else if (effectiveInterested === 2) {
                     maybeUsers.push(u);
-                } else if (v.interested === 0) {
+                } else if (effectiveInterested === 0) {
                     noUsers.push(u);
                 } else {
                     unvotedUsers.push(u);
@@ -489,6 +525,19 @@
 
             // Score de pondération : Intéressé (+3), Moyennement (+1), Pas voté (+0.5), Pas intéressé (-3)
             var weight = (3 * yesUsers.length) + (1 * maybeUsers.length) + (0.5 * unvotedUsers.length) - (3 * noUsers.length);
+
+            rules.forEach(function (r) {
+                if (r.rule_type === 'wheel_bonus' && ruleAppliesToVocal(r) && ruleMatchesGame(r, g)) {
+                    weight += Number(r.weight_value || 0);
+                }
+            });
+            rules.forEach(function (r) {
+                if (r.rule_type === 'wheel_multiplier' && ruleAppliesToVocal(r) && ruleMatchesGame(r, g)) {
+                    weight *= Math.max(0, Number(r.weight_value === null ? 1 : r.weight_value));
+                }
+            });
+
+            weight = Math.round(weight * 100) / 100;
             if (weight <= 0) {
                 return;
             }

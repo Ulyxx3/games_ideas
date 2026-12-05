@@ -20,6 +20,10 @@ define('SITE_PASSWORD', 'votre_mot_de_passe');
 // Afficher les erreurs techniques détaillées (laisser false en production)
 define('APP_DEBUG', false);
 
+// Compte administrateur (ID dans la table users) et code d'administration
+define('ADMIN_USER_ID', 1);
+define('ADMIN_PASSWORD', 'votre_code_admin');
+
 $pdo = null;
 $dbErrors = [];
 $hostsToTry = array_values(array_unique([DB_HOST, 'localhost']));

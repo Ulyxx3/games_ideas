@@ -18,6 +18,15 @@
     var tags = Array.isArray(data.tags) ? data.tags : [];
     var games = Array.isArray(data.games) ? data.games : [];
     var votes = Array.isArray(data.votes) ? data.votes : [];
+    var rules = Array.isArray(data.rules) ? data.rules : [];
+
+    function ruleMatchesGame(rule, game) {
+        if (rule.game_id !== null && rule.game_id !== undefined && Number(rule.game_id) > 0) {
+            return Number(rule.game_id) === Number(game.id);
+        }
+        var pattern = normalizeSearch(rule.title_pattern || '');
+        return pattern !== '' && normalizeSearch(game.title).indexOf(pattern) !== -1;
+    }
 
     var usersById = {};
     users.forEach(function (u) {
@@ -311,6 +320,18 @@
 
         var rows = [];
         games.forEach(function (g) {
+            if (hasCustomScope && rules.length > 0) {
+                var hiddenForSelectedPlayer = rules.some(function (r) {
+                    return r.rule_type === 'hide_and_exclude'
+                        && r.user_id !== null
+                        && !!selectedPlayerIds[Number(r.user_id)]
+                        && ruleMatchesGame(r, g);
+                });
+                if (hiddenForSelectedPlayer) {
+                    return;
+                }
+            }
+
             if (query !== '') {
                 var hay = normalizeSearch(g.title + ' ' + g.description);
                 if (hay.indexOf(query) === -1) {

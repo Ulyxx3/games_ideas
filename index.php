@@ -57,18 +57,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'select_user') {
         $uid = isset($_POST['user_id']) ? (int) $_POST['user_id'] : 0;
-        $stmt = $pdo->prepare('SELECT id FROM users WHERE id = :id');
+        $stmt = $pdo->prepare('SELECT id, pseudo FROM users WHERE id = :id');
         $stmt->execute([':id' => $uid]);
-        if ($stmt->fetch()) {
-            $_SESSION['user_id'] = $uid;
-        } else {
+        $selectedUser = $stmt->fetch();
+        if (!$selectedUser) {
             set_flash('error', 'Utilisateur introuvable.');
+            redirect_self();
+        }
+        if (is_admin_user_row($selectedUser)) {
+            $adminPass = (string) ($_POST['admin_password'] ?? '');
+            if (!defined('ADMIN_PASSWORD') || !hash_equals(ADMIN_PASSWORD, $adminPass)) {
+                usleep(300000);
+                set_flash('error', 'Code d\'administration incorrect.');
+                redirect_self();
+            }
+            session_regenerate_id(true);
+            $_SESSION['user_id'] = $uid;
+            $_SESSION['is_admin'] = true;
+        } else {
+            $_SESSION['user_id'] = $uid;
+            $_SESSION['is_admin'] = false;
         }
         redirect_self();
     }
 
     if ($action === 'switch_user') {
-        unset($_SESSION['user_id']);
+        unset($_SESSION['user_id'], $_SESSION['is_admin']);
         redirect_self();
     }
 
@@ -117,6 +131,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         $_SESSION['user_id'] = (int) $pdo->lastInsertId();
+        $_SESSION['is_admin'] = false;
         set_flash('success', 'Bienvenue ' . $pseudo . ' !');
         redirect_self();
     }
@@ -251,14 +266,17 @@ if ($siteUnlocked) {
                 break;
             }
         }
-        if ($currentUser === null) {
-            unset($_SESSION['user_id']);
+        if ($currentUser === null || (is_admin_user_row($currentUser) && empty($_SESSION['is_admin']))) {
+            $currentUser = null;
+            unset($_SESSION['user_id'], $_SESSION['is_admin']);
         }
     }
 
     if ($currentUser !== null) {
         ensure_schema($pdo);
+        $activeRules = get_all_rules($pdo, true);
         $games = $pdo->query('SELECT id, title, description, price, image_url, store_url FROM games ORDER BY id ASC')->fetchAll();
+        $games = filter_visible_games_for_user($games, $activeRules, (int) $currentUser['id']);
         $allVotes = get_all_votes_grouped($pdo);
         $allTags = get_all_tags($pdo);
         $gameTagsMap = get_all_game_tags($pdo);
@@ -340,21 +358,58 @@ render_page_head('Games Ideas — Votes entre potes', $csrf);
             <?php if (!empty($users)): ?>
                 <div class="user-grid">
                     <?php foreach ($users as $u): ?>
-                        <form method="post" class="user-card-form">
-                            <input type="hidden" name="csrf_token" value="<?= e($csrf) ?>">
-                            <input type="hidden" name="action" value="select_user">
-                            <input type="hidden" name="user_id" value="<?= (int) $u['id'] ?>">
-                            <button type="submit" class="user-card">
-                                <?= render_avatar_html($u['avatar'], $u['pseudo'], 'avatar-lg') ?>
-                                <span class="user-card-name"><?= e($u['pseudo']) ?></span>
-                            </button>
-                        </form>
+                        <?php if (is_admin_user_row($u)): ?>
+                            <div class="user-card-form">
+                                <button type="button"
+                                        class="user-card js-admin-login-trigger"
+                                        data-user-id="<?= (int) $u['id'] ?>"
+                                        data-pseudo="<?= e($u['pseudo']) ?>">
+                                    <?= render_avatar_html($u['avatar'], $u['pseudo'], 'avatar-lg') ?>
+                                    <span class="user-card-name"><?= e($u['pseudo']) ?></span>
+                                </button>
+                            </div>
+                        <?php else: ?>
+                            <form method="post" class="user-card-form">
+                                <input type="hidden" name="csrf_token" value="<?= e($csrf) ?>">
+                                <input type="hidden" name="action" value="select_user">
+                                <input type="hidden" name="user_id" value="<?= (int) $u['id'] ?>">
+                                <button type="submit" class="user-card">
+                                    <?= render_avatar_html($u['avatar'], $u['pseudo'], 'avatar-lg') ?>
+                                    <span class="user-card-name"><?= e($u['pseudo']) ?></span>
+                                </button>
+                            </form>
+                        <?php endif; ?>
                     <?php endforeach; ?>
                 </div>
             <?php else: ?>
                 <p class="muted empty-note">Aucun utilisateur enregistré pour le moment. Crée le premier profil ci-dessous !</p>
             <?php endif; ?>
         </section>
+
+        <dialog class="modal modal-confirm" id="adminLoginModal">
+            <div class="modal-box">
+                <div class="modal-header">
+                    <h3 id="adminLoginTitle">Connexion</h3>
+                    <button type="button" class="btn-icon" data-close-modal="adminLoginModal" aria-label="Fermer">✕</button>
+                </div>
+
+                <form method="post" class="stack-form">
+                    <input type="hidden" name="csrf_token" value="<?= e($csrf) ?>">
+                    <input type="hidden" name="action" value="select_user">
+                    <input type="hidden" name="user_id" id="adminLoginUserId" value="">
+
+                    <label class="field">
+                        <span>Code d'administration</span>
+                        <input type="password" name="admin_password" id="adminPasswordInput" placeholder="Code..." required autocomplete="current-password">
+                    </label>
+
+                    <div class="modal-actions">
+                        <button type="button" class="btn btn-ghost" data-close-modal="adminLoginModal">Annuler</button>
+                        <button type="submit" class="btn btn-primary">Se connecter</button>
+                    </div>
+                </form>
+            </div>
+        </dialog>
 
         <section class="panel create-user-panel">
             <h2>Pas encore dans la liste ? Ajoute ton profil</h2>

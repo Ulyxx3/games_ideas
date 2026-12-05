@@ -33,10 +33,13 @@ function load_authenticated_page_context(PDO $pdo): array
     }
 
     if ($currentUser === null) {
-        unset($_SESSION['user_id']);
+        unset($_SESSION['user_id'], $_SESSION['is_admin']);
         header('Location: index.php');
         exit;
     }
+
+    $currentUserId = (int) $currentUser['id'];
+    $activeRules = get_all_rules($pdo, true);
 
     $usersPayload = [];
     foreach ($usersRows as $u) {
@@ -61,9 +64,13 @@ function load_authenticated_page_context(PDO $pdo): array
     $gameTagsMap = get_all_game_tags($pdo);
 
     $gamesRows = $pdo->query('SELECT id, title, description, price, image_url, store_url FROM games ORDER BY id ASC')->fetchAll();
+    $gamesRows = filter_visible_games_for_user($gamesRows, $activeRules, $currentUserId);
+
+    $visibleGameIdSet = [];
     $gamesPayload = [];
     foreach ($gamesRows as $g) {
         $gid = (int) $g['id'];
+        $visibleGameIdSet[$gid] = true;
         $gTags = $gameTagsMap[$gid] ?? [];
         $tagIds = [];
         foreach ($gTags as $t) {
@@ -88,22 +95,41 @@ function load_authenticated_page_context(PDO $pdo): array
     $votesRows = $pdo->query('SELECT user_id, game_id, interested, owned FROM votes')->fetchAll();
     $votesPayload = [];
     foreach ($votesRows as $v) {
+        $vgid = (int) $v['game_id'];
+        if (empty($visibleGameIdSet[$vgid])) {
+            continue;
+        }
         $votesPayload[] = [
             'user_id'    => (int) $v['user_id'],
-            'game_id'    => (int) $v['game_id'],
+            'game_id'    => $vgid,
             'interested' => $v['interested'] === null ? null : (int) $v['interested'],
             'owned'      => (int) $v['owned'],
+        ];
+    }
+
+    $rulesPayload = [];
+    foreach ($activeRules as $r) {
+        if (($r['rule_type'] ?? '') === 'hide_and_exclude' && $r['user_id'] !== null && (int) $r['user_id'] === $currentUserId) {
+            continue;
+        }
+        $rulesPayload[] = [
+            'user_id'       => $r['user_id'],
+            'game_id'       => $r['game_id'],
+            'title_pattern' => $r['title_pattern'],
+            'rule_type'     => $r['rule_type'],
+            'weight_value'  => $r['weight_value'],
         ];
     }
 
     return [
         'currentUser' => $currentUser,
         'payload'     => [
-            'currentUserId' => (int) $currentUser['id'],
+            'currentUserId' => $currentUserId,
             'users'         => $usersPayload,
             'tags'          => $tagsPayload,
             'games'         => $gamesPayload,
             'votes'         => $votesPayload,
+            'rules'         => $rulesPayload,
         ],
     ];
 }

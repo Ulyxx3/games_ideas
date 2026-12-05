@@ -205,12 +205,67 @@ function ensure_tags_tables(PDO $pdo): void
 }
 
 /**
+ * Crée automatiquement la table des règles spéciales administrateur si absente,
+ * avec amorçage unique de la règle initiale Kapi × Overwatch.
+ */
+function ensure_rules_table(PDO $pdo): void
+{
+    if (!empty($_SESSION['schema_rules_ok'])) {
+        return;
+    }
+
+    $exists = $pdo->query("SHOW TABLES LIKE 'user_game_rules'")->fetch();
+
+    $pdo->exec(
+        'CREATE TABLE IF NOT EXISTS `user_game_rules` (
+            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `user_id` INT UNSIGNED DEFAULT NULL,
+            `game_id` INT UNSIGNED DEFAULT NULL,
+            `title_pattern` VARCHAR(120) DEFAULT NULL,
+            `rule_type` VARCHAR(32) NOT NULL,
+            `weight_value` DECIMAL(6,2) DEFAULT NULL,
+            `note` VARCHAR(160) DEFAULT NULL,
+            `enabled` TINYINT(1) NOT NULL DEFAULT 1,
+            `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (`id`),
+            KEY `idx_rules_user` (`user_id`),
+            KEY `idx_rules_game` (`game_id`),
+            CONSTRAINT `fk_rules_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
+            CONSTRAINT `fk_rules_game` FOREIGN KEY (`game_id`) REFERENCES `games` (`id`) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+    );
+
+    if (!$exists) {
+        $kapiStmt = $pdo->query("SELECT id FROM users WHERE LOWER(pseudo) = 'kapi' LIMIT 1");
+        $kapi = $kapiStmt ? $kapiStmt->fetch() : false;
+        if ($kapi) {
+            $owStmt = $pdo->query("SELECT id FROM games WHERE LOWER(title) LIKE '%overwatch%' ORDER BY id ASC LIMIT 1");
+            $ow = $owStmt ? $owStmt->fetch() : false;
+            $ins = $pdo->prepare(
+                'INSERT INTO user_game_rules (user_id, game_id, title_pattern, rule_type, weight_value, note, enabled)
+                 VALUES (:uid, :gid, :pattern, :rule_type, NULL, :note, 1)'
+            );
+            $ins->execute([
+                ':uid'       => (int) $kapi['id'],
+                ':gid'       => $ow ? (int) $ow['id'] : null,
+                ':pattern'   => $ow ? null : 'overwatch',
+                ':rule_type' => 'hide_and_exclude',
+                ':note'      => 'Règle initiale Kapi × Overwatch',
+            ]);
+        }
+    }
+
+    $_SESSION['schema_rules_ok'] = true;
+}
+
+/**
  * S'assure que toutes les colonnes et tables ajoutées après la v1 existent en base.
  */
 function ensure_schema(PDO $pdo): void
 {
     ensure_store_url_column($pdo);
     ensure_tags_tables($pdo);
+    ensure_rules_table($pdo);
 }
 
 /**
@@ -844,4 +899,171 @@ function render_game_tags_html(int $gameId, array $tags): string
 
     $html .= '<button type="button" class="tag-add-btn js-open-tag-modal" data-game-id="' . $gameId . '" data-tag-ids="' . e(implode(',', $ids)) . '">+ Tag</button>';
     return $html;
+}
+
+/**
+ * Vérifie si un ID utilisateur correspond au compte administrateur configuré.
+ */
+function is_admin_user_id(int $userId): bool
+{
+    return defined('ADMIN_USER_ID') && (int) ADMIN_USER_ID > 0 && $userId === (int) ADMIN_USER_ID;
+}
+
+/**
+ * Vérifie si une ligne utilisateur correspond au compte administrateur.
+ */
+function is_admin_user_row(array $user): bool
+{
+    if (defined('ADMIN_USER_ID') && (int) ADMIN_USER_ID > 0) {
+        return (int) ($user['id'] ?? 0) === (int) ADMIN_USER_ID;
+    }
+    return strtolower(trim((string) ($user['pseudo'] ?? ''))) === 'ulyxx3';
+}
+
+/**
+ * Vérifie si la session courante est authentifiée en tant qu'administrateur.
+ */
+function is_current_session_admin(): bool
+{
+    return !empty($_SESSION['site_unlocked'])
+        && !empty($_SESSION['is_admin'])
+        && !empty($_SESSION['user_id'])
+        && is_admin_user_id((int) $_SESSION['user_id']);
+}
+
+/**
+ * Liste des types de règles spéciales supportés et leurs libellés.
+ *
+ * @return array<string, string>
+ */
+function allowed_rule_types(): array
+{
+    return [
+        'hide_and_exclude' => 'Masquer totalement + exclure si sélectionné',
+        'exclude_wheel'    => 'Exclure uniquement de la roue',
+        'wheel_bonus'      => 'Bonus / malus de poids sur la roue',
+        'wheel_multiplier' => 'Multiplicateur de poids sur la roue',
+        'force_interest'   => 'Forcer l\'intérêt d\'un joueur sur la roue',
+    ];
+}
+
+/**
+ * Retourne toutes les règles spéciales avec métadonnées utilisateur/jeu associées.
+ *
+ * @return array<int, array<string, mixed>>
+ */
+function get_all_rules(PDO $pdo, bool $onlyEnabled = false): array
+{
+    $sql = 'SELECT r.id, r.user_id, r.game_id, r.title_pattern, r.rule_type, r.weight_value, r.note, r.enabled, r.created_at,
+                   u.pseudo AS user_pseudo, u.avatar AS user_avatar,
+                   g.title AS game_title, g.image_url AS game_image_url
+            FROM user_game_rules r
+            LEFT JOIN users u ON u.id = r.user_id
+            LEFT JOIN games g ON g.id = r.game_id';
+    if ($onlyEnabled) {
+        $sql .= ' WHERE r.enabled = 1';
+    }
+    $sql .= ' ORDER BY r.id DESC';
+
+    $rows = $pdo->query($sql)->fetchAll();
+    $result = [];
+    foreach ($rows as $row) {
+        $result[] = [
+            'id'             => (int) $row['id'],
+            'user_id'        => $row['user_id'] !== null ? (int) $row['user_id'] : null,
+            'user_pseudo'    => $row['user_pseudo'] !== null ? (string) $row['user_pseudo'] : null,
+            'user_avatar'    => $row['user_avatar'] !== null ? (string) $row['user_avatar'] : null,
+            'game_id'        => $row['game_id'] !== null ? (int) $row['game_id'] : null,
+            'game_title'     => $row['game_title'] !== null ? (string) $row['game_title'] : null,
+            'game_image_url' => $row['game_image_url'] !== null ? (string) $row['game_image_url'] : null,
+            'title_pattern'  => $row['title_pattern'] !== null ? (string) $row['title_pattern'] : null,
+            'rule_type'      => (string) $row['rule_type'],
+            'weight_value'   => $row['weight_value'] !== null ? (float) $row['weight_value'] : null,
+            'note'           => $row['note'] !== null ? (string) $row['note'] : null,
+            'enabled'        => (int) $row['enabled'] === 1,
+            'created_at'     => (string) $row['created_at'],
+        ];
+    }
+    return $result;
+}
+
+/**
+ * Vérifie si une règle cible un jeu donné (par ID exact ou motif de titre insensible à la casse).
+ */
+function rule_matches_game(array $rule, int $gameId, string $gameTitle): bool
+{
+    if ($rule['game_id'] !== null && (int) $rule['game_id'] > 0) {
+        return (int) $rule['game_id'] === $gameId;
+    }
+    $pattern = trim((string) ($rule['title_pattern'] ?? ''));
+    if ($pattern === '') {
+        return false;
+    }
+    if (function_exists('mb_stripos')) {
+        return mb_stripos($gameTitle, $pattern, 0, 'UTF-8') !== false;
+    }
+    return stripos($gameTitle, $pattern) !== false;
+}
+
+/**
+ * Détermine si un jeu doit être totalement masqué pour un utilisateur selon les règles en mémoire.
+ */
+function is_game_hidden_by_rules(array $rules, int $userId, int $gameId, string $gameTitle): bool
+{
+    foreach ($rules as $rule) {
+        if (empty($rule['enabled']) || ($rule['rule_type'] ?? '') !== 'hide_and_exclude') {
+            continue;
+        }
+        if ($rule['user_id'] === null || (int) $rule['user_id'] !== $userId) {
+            continue;
+        }
+        if (rule_matches_game($rule, $gameId, $gameTitle)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Vérifie directement en base si un jeu est masqué pour l'utilisateur courant.
+ */
+function is_game_hidden_for_user(PDO $pdo, int $userId, int $gameId): bool
+{
+    ensure_rules_table($pdo);
+
+    $stmtGame = $pdo->prepare('SELECT title FROM games WHERE id = :id');
+    $stmtGame->execute([':id' => $gameId]);
+    $game = $stmtGame->fetch();
+    if (!$game) {
+        return false;
+    }
+
+    $stmtRules = $pdo->prepare(
+        "SELECT user_id, game_id, title_pattern, rule_type, enabled
+         FROM user_game_rules
+         WHERE enabled = 1 AND rule_type = 'hide_and_exclude' AND user_id = :uid"
+    );
+    $stmtRules->execute([':uid' => $userId]);
+    $rules = $stmtRules->fetchAll();
+
+    return is_game_hidden_by_rules($rules, $userId, $gameId, (string) $game['title']);
+}
+
+/**
+ * Filtre la liste des jeux visibles pour un utilisateur selon les règles hide_and_exclude actives.
+ *
+ * @param array<int, array<string, mixed>> $games
+ * @return array<int, array<string, mixed>>
+ */
+function filter_visible_games_for_user(array $games, array $rules, int $userId): array
+{
+    $visible = [];
+    foreach ($games as $game) {
+        $gid = (int) ($game['id'] ?? 0);
+        $title = (string) ($game['title'] ?? '');
+        if (!is_game_hidden_by_rules($rules, $userId, $gid, $title)) {
+            $visible[] = $game;
+        }
+    }
+    return $visible;
 }

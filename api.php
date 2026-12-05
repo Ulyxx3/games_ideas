@@ -41,7 +41,7 @@ try {
 
     $check = $pdo->prepare('SELECT id FROM games WHERE id = :id');
     $check->execute([':id' => $gameId]);
-    if (!$check->fetch()) {
+    if (!$check->fetch() || is_game_hidden_for_user($pdo, $userId, $gameId)) {
         json_response(['ok' => false, 'error' => 'Jeu introuvable.'], 404);
     }
 
@@ -184,6 +184,9 @@ if ($action === 'list_tags') {
 
     $gameId = isset($_POST['game_id']) ? (int) $_POST['game_id'] : 0;
     if ($gameId > 0) {
+        if (is_game_hidden_for_user($pdo, $userId, $gameId)) {
+            json_response(['ok' => false, 'error' => 'Jeu introuvable.'], 404);
+        }
         $payload['game_tags'] = get_game_tags($pdo, $gameId);
     }
 
@@ -206,7 +209,7 @@ if ($action === 'create_tag') {
     ];
 
     $gameId = isset($_POST['game_id']) ? (int) $_POST['game_id'] : 0;
-    if ($gameId > 0) {
+    if ($gameId > 0 && !is_game_hidden_for_user($pdo, $userId, $gameId)) {
         $checkGame = $pdo->prepare('SELECT id FROM games WHERE id = :id');
         $checkGame->execute([':id' => $gameId]);
         if ($checkGame->fetch()) {
@@ -233,7 +236,7 @@ if ($action === 'toggle_game_tag') {
 
     $checkGame = $pdo->prepare('SELECT id FROM games WHERE id = :id');
     $checkGame->execute([':id' => $gameId]);
-    if (!$checkGame->fetch()) {
+    if (!$checkGame->fetch() || is_game_hidden_for_user($pdo, $userId, $gameId)) {
         json_response(['ok' => false, 'error' => 'Jeu introuvable.'], 404);
     }
 
@@ -299,7 +302,7 @@ if ($action === 'edit_game') {
     $stmt = $pdo->prepare('SELECT * FROM games WHERE id = :id');
     $stmt->execute([':id' => $gameId]);
     $game = $stmt->fetch();
-    if (!$game) {
+    if (!$game || is_game_hidden_for_user($pdo, $userId, $gameId)) {
         json_response(['ok' => false, 'error' => 'Jeu introuvable.'], 404);
     }
 
@@ -435,7 +438,7 @@ if ($action === 'delete_game') {
     $stmt = $pdo->prepare('SELECT id, image_url FROM games WHERE id = :id');
     $stmt->execute([':id' => $gameId]);
     $game = $stmt->fetch();
-    if (!$game) {
+    if (!$game || is_game_hidden_for_user($pdo, $userId, $gameId)) {
         json_response(['ok' => false, 'error' => 'Jeu introuvable.'], 404);
     }
 
@@ -446,6 +449,58 @@ if ($action === 'delete_game') {
     json_response([
         'ok'      => true,
         'game_id' => $gameId,
+    ]);
+}
+
+if ($action === 'admin_toggle_rule') {
+    if (!is_current_session_admin()) {
+        json_response(['ok' => false, 'error' => 'Accès réservé à l\'administrateur.'], 403);
+    }
+    ensure_rules_table($pdo);
+
+    $ruleId = isset($_POST['rule_id']) ? (int) $_POST['rule_id'] : 0;
+    $enabled = !empty($_POST['enabled']) && (string) $_POST['enabled'] === '1' ? 1 : 0;
+    if ($ruleId <= 0) {
+        json_response(['ok' => false, 'error' => 'Règle invalide.'], 400);
+    }
+
+    $upd = $pdo->prepare('UPDATE user_game_rules SET enabled = :enabled WHERE id = :id');
+    $upd->execute([':enabled' => $enabled, ':id' => $ruleId]);
+    if ($upd->rowCount() === 0) {
+        $chk = $pdo->prepare('SELECT id FROM user_game_rules WHERE id = :id');
+        $chk->execute([':id' => $ruleId]);
+        if (!$chk->fetch()) {
+            json_response(['ok' => false, 'error' => 'Règle introuvable.'], 404);
+        }
+    }
+
+    json_response([
+        'ok'      => true,
+        'rule_id' => $ruleId,
+        'enabled' => $enabled === 1,
+    ]);
+}
+
+if ($action === 'admin_delete_rule') {
+    if (!is_current_session_admin()) {
+        json_response(['ok' => false, 'error' => 'Accès réservé à l\'administrateur.'], 403);
+    }
+    ensure_rules_table($pdo);
+
+    $ruleId = isset($_POST['rule_id']) ? (int) $_POST['rule_id'] : 0;
+    if ($ruleId <= 0) {
+        json_response(['ok' => false, 'error' => 'Règle invalide.'], 400);
+    }
+
+    $del = $pdo->prepare('DELETE FROM user_game_rules WHERE id = :id');
+    $del->execute([':id' => $ruleId]);
+    if ($del->rowCount() === 0) {
+        json_response(['ok' => false, 'error' => 'Règle introuvable.'], 404);
+    }
+
+    json_response([
+        'ok'      => true,
+        'rule_id' => $ruleId,
     ]);
 }
 

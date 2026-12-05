@@ -72,6 +72,26 @@ CREATE TABLE IF NOT EXISTS `game_tags` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
+-- Table des règles spéciales administrateur (masquage, roue, pondération)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `user_game_rules` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `user_id` INT UNSIGNED DEFAULT NULL,
+  `game_id` INT UNSIGNED DEFAULT NULL,
+  `title_pattern` VARCHAR(120) DEFAULT NULL,
+  `rule_type` VARCHAR(32) NOT NULL,
+  `weight_value` DECIMAL(6,2) DEFAULT NULL,
+  `note` VARCHAR(160) DEFAULT NULL,
+  `enabled` TINYINT(1) NOT NULL DEFAULT 1,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_rules_user` (`user_id`),
+  KEY `idx_rules_game` (`game_id`),
+  CONSTRAINT `fk_rules_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_rules_game` FOREIGN KEY (`game_id`) REFERENCES `games` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ----------------------------------------------------------------------------
 -- Pré-remplissage des 28 jeux listés entre potes
 -- ----------------------------------------------------------------------------
 INSERT INTO `games` (`title`, `description`, `price`, `image_url`, `store_url`) VALUES
