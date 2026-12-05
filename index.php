@@ -165,7 +165,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $imageUrl = null;
         $uploadedGamePath = null;
         if (!empty($_FILES['image_file']) && ($_FILES['image_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
-            $upload = compress_and_save_image($_FILES['image_file'], 'games', 800, 450, false, 80);
+            $upload = compress_and_save_image($_FILES['image_file'], 'games', 920, 430, false, 80);
             if (!$upload['ok']) {
                 set_flash('error', $upload['error']);
                 redirect_self('#add-game');
@@ -441,21 +441,38 @@ render_page_head('Games Ideas — Votes entre potes', $csrf);
 <?php else: ?>
     <?php render_app_topbar($currentUser, count($games), 'index', $csrf); ?>
 
+    <div class="floating-add-wrap" id="floatingAddWrap">
+        <div class="floating-add-inner">
+            <button type="button"
+                    class="btn btn-primary floating-add-btn"
+                    id="openAddGameModalBtn"
+                    aria-label="Ajouter un nouveau jeu"
+                    title="Ajouter un nouveau jeu">
+                <svg class="floating-add-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
+                    <path d="M12 5v14M5 12h14"/>
+                </svg>
+                <span class="floating-add-label">Ajouter un nouveau jeu</span>
+            </button>
+        </div>
+    </div>
+
     <main class="container">
         <?php if ($flash): ?>
             <div class="alert alert-<?= e($flash['type']) ?>" role="alert"><?= e($flash['message']) ?></div>
         <?php endif; ?>
 
-        <div class="page-intro">
+        <div class="page-intro page-intro-with-fab">
             <div>
                 <h1>Liste des jeux</h1>
-                <p class="muted">À gauche les votes du groupe, au centre la fiche du jeu, à droite ton vote.</p>
+                <p class="muted">
+                    <span class="intro-desc-desktop">À gauche les votes du groupe, au centre la fiche du jeu, à droite ton vote.</span>
+                    <span class="intro-desc-mobile">Découvre les jeux, vote juste dessous et touche les avatars pour voir les avis du groupe.</span>
+                </p>
             </div>
             <div class="page-intro-actions">
                 <input type="search" class="index-search-input" id="listSearch" placeholder="Rechercher un jeu ou tag..." aria-label="Rechercher un jeu">
                 <button type="button" class="btn btn-ghost btn-sm" id="reapplyHideVotedBtn" hidden>Masquer les nouveaux votés</button>
                 <?php render_discord_switch('toggleHideVotedInput', 'Masquer déjà votés', false); ?>
-                <a href="#add-game" class="btn btn-primary">+ Ajouter un jeu</a>
             </div>
         </div>
 
@@ -537,6 +554,7 @@ render_page_head('Games Ideas — Votes entre potes', $csrf);
                         <div class="panel-mini-title">Ton vote</div>
 
                         <div class="vote-interest-row">
+                            <span class="vote-pill-indicator" aria-hidden="true"></span>
                             <button type="button"
                                     class="vote-btn vote-btn-yes <?= $myInterested === 1 ? 'is-active' : '' ?>"
                                     data-vote-interest="1"
@@ -569,6 +587,7 @@ render_page_head('Games Ideas — Votes entre potes', $csrf);
                         </div>
 
                         <div class="vote-owned-row">
+                            <span class="vote-pill-indicator" aria-hidden="true"></span>
                             <button type="button"
                                     class="vote-btn vote-btn-owned <?= $myOwned === 1 ? 'is-active' : '' ?>"
                                     data-vote-owned="1"
@@ -599,41 +618,91 @@ render_page_head('Games Ideas — Votes entre potes', $csrf);
             <p>🎉 Tu as déjà voté sur tous les jeux !</p>
             <button type="button" class="btn btn-secondary btn-sm" id="showAllGamesBtn">Tout réafficher</button>
         </div>
+    </main>
 
-        <!-- Fin de liste : Ajouter un jeu -->
-        <section class="panel add-game-section" id="add-game">
-            <h2>Proposer un nouveau jeu</h2>
-            <p class="muted">Ajoute un jeu à la liste avec son image (compressée automatiquement), son titre, son prix et sa description.</p>
+    <?php render_shared_modals($currentUser); ?>
 
-            <form method="post" enctype="multipart/form-data" class="stack-form">
+    <!-- Modal : Proposer un nouveau jeu -->
+    <dialog class="modal modal-wide" id="addGameModal">
+        <div class="modal-box">
+            <div class="modal-header modal-header-top">
+                <div>
+                    <h3>Proposer un nouveau jeu</h3>
+                    <p class="muted modal-subtitle">Ajoute un jeu à la liste avec son image (compressée automatiquement), son titre, son prix et sa description.</p>
+                </div>
+                <button type="button" class="btn-icon" data-close-modal="addGameModal" aria-label="Fermer">✕</button>
+            </div>
+
+            <div class="modal-feedback" id="addGameModalFeedback" hidden></div>
+
+            <form method="post" enctype="multipart/form-data" class="stack-form" id="addGameForm">
                 <input type="hidden" name="csrf_token" value="<?= e($csrf) ?>">
                 <input type="hidden" name="action" value="add_game">
 
-                <div class="form-grid-2">
-                    <label class="field">
-                        <span>Titre du jeu *</span>
-                        <input type="text" name="title" maxlength="120" placeholder="Ex : Repo, Helldivers 2..." required>
+                <div class="game-modal-top-grid">
+                    <div class="game-modal-fields-col">
+                        <div class="game-modal-title-price">
+                            <label class="field">
+                                <span>Titre du jeu *</span>
+                                <input type="text" name="title" id="addGameTitleInput" maxlength="120" placeholder="Ex : Repo, Helldivers 2..." required>
+                            </label>
+
+                            <label class="field">
+                                <span>Prix (€)</span>
+                                <input type="number" name="price" step="0.01" min="0" max="9999.99" value="0" placeholder="0.00">
+                            </label>
+                        </div>
+
+                        <label class="field game-modal-desc-field">
+                            <span>Description *</span>
+                            <textarea name="description" rows="3" placeholder="En quelques mots, c'est quoi comme jeu et pourquoi y jouer ?" required></textarea>
+                        </label>
+                    </div>
+
+                    <label class="field game-modal-store-field">
+                        <span>Lien vers le jeu (Steam, site officiel... — optionnel)</span>
+                        <input type="url" name="store_url" placeholder="https://store.steampowered.com/app/...">
                     </label>
 
-                    <label class="field">
-                        <span>Prix (€ — laisser 0 si gratuit)</span>
-                        <input type="number" name="price" step="0.01" min="0" max="9999.99" value="0" placeholder="0.00">
+                    <div class="game-modal-media-col">
+                        <div class="field">
+                            <span>Image du jeu</span>
+                            <div class="cover-upload-box" data-cover-uploader="add" id="addGameCoverUploader" tabindex="0" role="button" aria-label="Importer une image de jeu">
+                                <input type="file" id="addGameFileInput" name="image_file" accept="image/*" class="cover-upload-input">
+                                <div class="cover-upload-placeholder">
+                                    <span class="cover-upload-icon" aria-hidden="true">
+                                        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                                            <polyline points="17 8 12 3 7 8"/>
+                                            <line x1="12" y1="3" x2="12" y2="15"/>
+                                        </svg>
+                                    </span>
+                                    <span class="cover-upload-title">Importer une image</span>
+                                    <span class="cover-upload-hint">Cliquer ou glisser-déposer · 920×430 (92:43)</span>
+                                </div>
+                                <img class="cover-upload-preview" alt="Aperçu du jeu" hidden>
+                                <div class="cover-upload-overlay" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                                        <polyline points="17 8 12 3 7 8"/>
+                                        <line x1="12" y1="3" x2="12" y2="15"/>
+                                    </svg>
+                                    <span>Remplacer l'image</span>
+                                </div>
+                                <button type="button" class="cover-upload-clear" aria-label="Retirer l'image" title="Retirer l'image" hidden>✕</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <label class="field game-modal-imgurl-field">
+                        <span>Ou coller l'URL d'une image (optionnel)</span>
+                        <input type="url" name="image_url" id="addGameImageUrl" placeholder="https://..." data-cover-url-input>
                     </label>
                 </div>
 
-                <label class="field">
-                    <span>Description *</span>
-                    <textarea name="description" rows="3" placeholder="En quelques mots, c'est quoi comme jeu et pourquoi y jouer ?" required></textarea>
-                </label>
-
-                <label class="field">
-                    <span>Lien vers le jeu (Steam, site officiel... — optionnel)</span>
-                    <input type="url" name="store_url" placeholder="https://store.steampowered.com/app/...">
-                </label>
-
                 <div class="field">
                     <div class="tag-field-head">
-                        <span>Tags existants <span class="tag-selected-count" id="addGameTagsCount"></span></span>
+                        <span>Tags <span class="tag-selected-count" id="addGameTagsCount"></span></span>
                         <input type="search" class="tag-search-input" id="addGameTagSearch" placeholder="Filtrer les tags...">
                     </div>
                     <div class="tag-selector tag-selector-box" id="addGameTagsList">
@@ -645,38 +714,21 @@ render_page_head('Games Ideas — Votes entre potes', $csrf);
                                 </label>
                             <?php endforeach; ?>
                         <?php else: ?>
-                            <span class="muted">Aucun tag pour l'instant — crée les premiers ci-dessous.</span>
+                            <span class="muted">Aucun tag pour l'instant.</span>
                         <?php endif; ?>
+                        <button type="button" class="tag-add-inline-btn js-open-form-tag-modal" data-tag-target="add" title="Créer ou gérer des tags" aria-label="Créer ou gérer des tags">
+                            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                        </button>
                     </div>
                 </div>
 
-                <label class="field">
-                    <span>Nouveaux tags à créer (séparés par des virgules — optionnel)</span>
-                    <input type="text" name="new_tags" placeholder="Ex : Coop, Horreur, Party Game">
-                </label>
-
-                <div class="form-grid-2">
-                    <div class="field">
-                        <span>Uploader une image (compressée)</span>
-                        <?php render_file_dropzone('addGameFileInput', 'image_file', 'Compressée en 800×450 · glisser-déposer ou cliquer', 'Choisir une image'); ?>
-                    </div>
-
-                    <label class="field">
-                        <span>Ou coller l'URL d'une image (optionnel)</span>
-                        <input type="url" name="image_url" placeholder="https://...">
-                    </label>
+                <div class="modal-actions">
+                    <button type="button" class="btn btn-ghost" data-close-modal="addGameModal">Annuler</button>
+                    <button type="submit" class="btn btn-primary">Ajouter le jeu à la liste</button>
                 </div>
-
-                <div class="image-preview-wrap" id="addGamePreviewWrap" hidden>
-                    <img id="addGamePreviewImg" alt="Aperçu du jeu">
-                </div>
-
-                <button type="submit" class="btn btn-primary">Ajouter le jeu à la liste</button>
             </form>
-        </section>
-    </main>
-
-    <?php render_shared_modals($currentUser); ?>
+        </div>
+    </dialog>
 
     <!-- Modal : Gérer les tags d'un jeu -->
     <dialog class="modal" id="gameTagsModal">
@@ -718,7 +770,7 @@ render_page_head('Games Ideas — Votes entre potes', $csrf);
     </dialog>
 
     <!-- Modal : Modifier un jeu -->
-    <dialog class="modal" id="editGameModal">
+    <dialog class="modal modal-wide" id="editGameModal">
         <div class="modal-box">
             <div class="modal-header">
                 <h3>Modifier le jeu</h3>
@@ -728,27 +780,66 @@ render_page_head('Games Ideas — Votes entre potes', $csrf);
             <form id="editGameForm" class="stack-form" enctype="multipart/form-data">
                 <input type="hidden" name="game_id" id="editGameId">
 
-                <div class="form-grid-2">
-                    <label class="field">
-                        <span>Titre *</span>
-                        <input type="text" name="title" id="editGameTitle" maxlength="120" required>
+                <div class="game-modal-top-grid">
+                    <div class="game-modal-fields-col">
+                        <div class="game-modal-title-price">
+                            <label class="field">
+                                <span>Titre *</span>
+                                <input type="text" name="title" id="editGameTitle" maxlength="120" required>
+                            </label>
+
+                            <label class="field">
+                                <span>Prix (€)</span>
+                                <input type="number" name="price" id="editGamePrice" step="0.01" min="0" max="9999.99" required>
+                            </label>
+                        </div>
+
+                        <label class="field game-modal-desc-field">
+                            <span>Description *</span>
+                            <textarea name="description" id="editGameDesc" rows="3" required></textarea>
+                        </label>
+                    </div>
+
+                    <label class="field game-modal-store-field">
+                        <span>Lien vers le jeu (Steam, site officiel... — optionnel)</span>
+                        <input type="url" name="store_url" id="editGameStoreUrl" placeholder="https://store.steampowered.com/app/...">
                     </label>
 
-                    <label class="field">
-                        <span>Prix (€)</span>
-                        <input type="number" name="price" id="editGamePrice" step="0.01" min="0" max="9999.99" required>
+                    <div class="game-modal-media-col">
+                        <div class="field">
+                            <span>Image du jeu</span>
+                            <div class="cover-upload-box" data-cover-uploader="edit" id="editGameCoverUploader" tabindex="0" role="button" aria-label="Remplacer l'image du jeu">
+                                <input type="file" id="editGameFile" name="image_file" accept="image/*" class="cover-upload-input">
+                                <div class="cover-upload-placeholder">
+                                    <span class="cover-upload-icon" aria-hidden="true">
+                                        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                                            <polyline points="17 8 12 3 7 8"/>
+                                            <line x1="12" y1="3" x2="12" y2="15"/>
+                                        </svg>
+                                    </span>
+                                    <span class="cover-upload-title">Importer une image</span>
+                                    <span class="cover-upload-hint">Cliquer ou glisser-déposer · 920×430 (92:43)</span>
+                                </div>
+                                <img class="cover-upload-preview" alt="Aperçu du jeu" hidden>
+                                <div class="cover-upload-overlay" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                                        <polyline points="17 8 12 3 7 8"/>
+                                        <line x1="12" y1="3" x2="12" y2="15"/>
+                                    </svg>
+                                    <span>Remplacer l'image</span>
+                                </div>
+                                <button type="button" class="cover-upload-clear" aria-label="Retirer l'image" title="Retirer l'image" hidden>✕</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <label class="field game-modal-imgurl-field">
+                        <span>URL de l'image (optionnel)</span>
+                        <input type="text" name="image_url" id="editGameImageUrl" placeholder="https://... ou vide pour retirer" data-cover-url-input>
                     </label>
                 </div>
-
-                <label class="field">
-                    <span>Description *</span>
-                    <textarea name="description" id="editGameDesc" rows="3" required></textarea>
-                </label>
-
-                <label class="field">
-                    <span>Lien vers le jeu (Steam, site officiel... — optionnel)</span>
-                    <input type="url" name="store_url" id="editGameStoreUrl" placeholder="https://store.steampowered.com/app/...">
-                </label>
 
                 <div class="field">
                     <div class="tag-field-head">
@@ -764,24 +855,12 @@ render_page_head('Games Ideas — Votes entre potes', $csrf);
                                 </label>
                             <?php endforeach; ?>
                         <?php else: ?>
-                            <span class="muted">Aucun tag pour l'instant — crée-en ci-dessous.</span>
+                            <span class="muted">Aucun tag pour l'instant.</span>
                         <?php endif; ?>
+                        <button type="button" class="tag-add-inline-btn js-open-form-tag-modal" data-tag-target="edit" title="Créer ou gérer des tags" aria-label="Créer ou gérer des tags">
+                            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                        </button>
                     </div>
-                </div>
-
-                <label class="field">
-                    <span>Ajouter des tags manquants (séparés par des virgules — optionnel)</span>
-                    <input type="text" name="new_tags" id="editGameNewTags" placeholder="Ex : Survie, Multi">
-                </label>
-
-                <label class="field">
-                    <span>URL de l'image</span>
-                    <input type="text" name="image_url" id="editGameImageUrl" placeholder="https://... ou vide pour retirer">
-                </label>
-
-                <div class="field">
-                    <span>Ou remplacer par un nouveau fichier (compressé)</span>
-                    <?php render_file_dropzone('editGameFile', 'image_file', 'Remplace l\'image actuelle (compressée 800×450)', 'Remplacer l\'image'); ?>
                 </div>
 
                 <div class="modal-feedback" id="editGameFeedback"></div>

@@ -75,6 +75,7 @@ function render_app_topbar(array $currentUser, int $gamesCount, string $activePa
             </div>
 
             <nav class="topbar-nav" aria-label="Navigation principale">
+                <span class="nav-indicator" aria-hidden="true"></span>
                 <a href="index.php" class="nav-link<?= $activePage === 'index' ? ' is-active' : '' ?>">Liste &amp; votes</a>
                 <a href="classement.php" class="nav-link<?= $activePage === 'classement' ? ' is-active' : '' ?>">Classement &amp; filtres</a>
                 <a href="selecteur.php" class="nav-link<?= $activePage === 'selecteur' ? ' is-active' : '' ?>">Sélecteur intelligent</a>

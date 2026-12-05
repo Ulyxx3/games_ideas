@@ -848,6 +848,38 @@
         });
     }
 
+    function launchWinnerConfetti() {
+        if (!wheelStage || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+            return;
+        }
+        var oldLayer = wheelStage.querySelector('.confetti-layer');
+        if (oldLayer) {
+            oldLayer.remove();
+        }
+        var layer = document.createElement('div');
+        layer.className = 'confetti-layer';
+        layer.setAttribute('aria-hidden', 'true');
+
+        var colors = ['#5865f2', '#23a559', '#f0b232', '#eb459e', '#00a8fc', '#ffffff'];
+        for (var i = 0; i < 28; i++) {
+            var piece = document.createElement('span');
+            piece.className = 'confetti-piece';
+            piece.style.left = (15 + Math.random() * 70) + '%';
+            piece.style.background = colors[i % colors.length];
+            piece.style.setProperty('--dx', ((Math.random() - 0.5) * 220).toFixed(0) + 'px');
+            piece.style.setProperty('--rot', ((Math.random() - 0.5) * 720).toFixed(0) + 'deg');
+            piece.style.setProperty('--dur', (900 + Math.random() * 550).toFixed(0) + 'ms');
+            piece.style.setProperty('--delay', (Math.random() * 140).toFixed(0) + 'ms');
+            layer.appendChild(piece);
+        }
+        wheelStage.appendChild(layer);
+        setTimeout(function () {
+            if (layer.parentNode) {
+                layer.remove();
+            }
+        }, 1650);
+    }
+
     function renderWinnerBox(item) {
         if (!winnerBox) {
             return;
@@ -856,7 +888,10 @@
         var pct = Math.round(item.probability * 1000) / 10;
 
         winnerBox.innerHTML = '';
+        winnerBox.classList.remove('is-celebrating');
         winnerBox.hidden = false;
+        void winnerBox.offsetWidth;
+        winnerBox.classList.add('is-celebrating');
 
         var top = document.createElement('div');
         top.className = 'winner-top';
@@ -1142,6 +1177,7 @@
                     wheelTicker.textContent = '🎉 ' + wheelItems[winnerIdx].game.title;
                 }
                 renderWinnerBox(wheelItems[winnerIdx]);
+                launchWinnerConfetti();
                 if (winnerBox && typeof winnerBox.scrollIntoView === 'function') {
                     winnerBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                 }

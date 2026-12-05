@@ -593,13 +593,14 @@ function render_voter_chips(array $voters, bool $showOwnedBadge = true): string
 {
     $html = '<ul class="voter-list">';
     foreach ($voters as $v) {
-        $html .= '<li class="voter-chip">';
+        $uid = isset($v['user_id']) ? (int) $v['user_id'] : 0;
+        $html .= '<li class="voter-chip" data-voter-id="' . $uid . '">';
         $html .= render_avatar_html($v['avatar'], $v['pseudo'], 'avatar-xs');
         $html .= '<span class="voter-name">' . e($v['pseudo']) . '</span>';
         if ($showOwnedBadge && $v['owned'] === 1) {
-            $html .= '<span class="badge-owned" title="Possède le jeu">Possède</span>';
+            $html .= '<span class="badge-owned" data-voter-badge="' . $uid . '" data-owned-type="owned" title="Possède le jeu">Possède</span>';
         } elseif ($showOwnedBadge && $v['owned'] === 2) {
-            $html .= '<span class="badge-family" title="Accès via la famille Steam">Famille</span>';
+            $html .= '<span class="badge-family" data-voter-badge="' . $uid . '" data-owned-type="family" title="Accès via la famille Steam">Famille</span>';
         }
         $html .= '</li>';
     }
@@ -614,18 +615,19 @@ function render_voter_rings(array $voters, string $ringClass, string $opinionLab
 {
     $html = '';
     foreach ($voters as $v) {
+        $uid = isset($v['user_id']) ? (int) $v['user_id'] : 0;
         $title = $v['pseudo'] . ' — ' . $opinionLabel;
         if ($v['owned'] === 1) {
             $title .= ' · Possède le jeu';
         } elseif ($v['owned'] === 2) {
             $title .= ' · Famille Steam';
         }
-        $html .= '<span class="voter-ring ' . e($ringClass) . '" title="' . e($title) . '">';
+        $html .= '<span class="voter-ring ' . e($ringClass) . '" data-voter-id="' . $uid . '" title="' . e($title) . '">';
         $html .= render_avatar_html($v['avatar'], $v['pseudo'], 'avatar-sm');
         if ($v['owned'] === 1) {
-            $html .= '<span class="voter-ring-dot voter-ring-dot-owned" aria-hidden="true"></span>';
+            $html .= '<span class="voter-ring-dot voter-ring-dot-owned" data-voter-dot="' . $uid . '" data-owned-type="owned" aria-hidden="true"></span>';
         } elseif ($v['owned'] === 2) {
-            $html .= '<span class="voter-ring-dot voter-ring-dot-family" aria-hidden="true"></span>';
+            $html .= '<span class="voter-ring-dot voter-ring-dot-family" data-voter-dot="' . $uid . '" data-owned-type="family" aria-hidden="true"></span>';
         }
         $html .= '</span>';
     }
@@ -646,7 +648,8 @@ function render_voters_html(array $votersData): string
         return '<p class="voters-empty">Aucun vote pour l\'instant.</p>';
     }
 
-    $html = '<button type="button" class="voters-compact-trigger" data-voters-toggle aria-expanded="false" title="Cliquer pour afficher ou masquer le détail des votes">';
+    $html = '<div class="voters-compact-wrap"><div class="voters-collapse-inner">';
+    $html .= '<button type="button" class="voters-compact-trigger" data-voters-toggle aria-expanded="false" title="Cliquer pour afficher ou masquer le détail des votes">';
     $html .= '<span class="voters-ring-list">';
     $html .= render_voter_rings($interested, 'voter-ring-yes', 'Intéressé');
     $html .= render_voter_rings($maybe, 'voter-ring-maybe', 'Moyennement intéressé');
@@ -655,7 +658,9 @@ function render_voters_html(array $votersData): string
     $html .= '</span>';
     $html .= '<span class="voters-expand-hint"><span class="voters-expand-text">Détails</span><svg class="voters-expand-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span>';
     $html .= '</button>';
+    $html .= '</div></div>';
 
+    $html .= '<div class="voters-details-wrap"><div class="voters-collapse-inner">';
     $html .= '<div class="voters-details" data-voters-toggle>';
 
     if (!empty($interested)) {
@@ -688,6 +693,7 @@ function render_voters_html(array $votersData): string
 
     $html .= '<button type="button" class="voters-collapse-hint" data-voters-toggle><span>Réduire</span><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 15l-6-6-6 6"/></svg></button>';
     $html .= '</div>';
+    $html .= '</div></div>';
 
     return $html;
 }

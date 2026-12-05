@@ -3,6 +3,372 @@
 
     var csrfMeta = document.querySelector('meta[name="csrf-token"]');
     var csrfToken = csrfMeta ? csrfMeta.getAttribute('content') : '';
+    var prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    // -------------------------------------------------------------------------
+    // Indicateur glissant sur la barre de navigation (Discord Phoenix)
+    // -------------------------------------------------------------------------
+    function initNavIndicator() {
+        var navEl = document.querySelector('.topbar-nav');
+        var indicator = navEl ? navEl.querySelector('.nav-indicator') : null;
+        if (!navEl || !indicator) {
+            return;
+        }
+
+        var links = navEl.querySelectorAll('.nav-link');
+        var activeLink = navEl.querySelector('.nav-link.is-active');
+        var NAV_PREV_KEY = 'games_ideas_nav_prev';
+
+        function placeIndicator(linkEl) {
+            if (!linkEl) {
+                return;
+            }
+            indicator.style.transform = 'translate3d(' + linkEl.offsetLeft + 'px, ' + linkEl.offsetTop + 'px, 0)';
+            indicator.style.width = linkEl.offsetWidth + 'px';
+            indicator.style.height = linkEl.offsetHeight + 'px';
+        }
+
+        var prevRect = null;
+        try {
+            var rawPrev = sessionStorage.getItem(NAV_PREV_KEY);
+            sessionStorage.removeItem(NAV_PREV_KEY);
+            if (rawPrev) {
+                var parsed = JSON.parse(rawPrev);
+                if (parsed && typeof parsed.ts === 'number' && (Date.now() - parsed.ts) < 3500) {
+                    prevRect = parsed;
+                }
+            }
+        } catch (err) {
+            prevRect = null;
+        }
+
+        var hasMovedToActive = false;
+
+        if (activeLink) {
+            navEl.classList.add('has-indicator');
+            var differsFromActive = prevRect && (
+                Math.abs(prevRect.left - activeLink.offsetLeft) > 1 ||
+                Math.abs(prevRect.top - activeLink.offsetTop) > 1 ||
+                Math.abs(prevRect.width - activeLink.offsetWidth) > 1
+            );
+            if (differsFromActive && !prefersReducedMotion) {
+                indicator.style.transform = 'translate3d(' + prevRect.left + 'px, ' + prevRect.top + 'px, 0)';
+                indicator.style.width = prevRect.width + 'px';
+                indicator.style.height = prevRect.height + 'px';
+                void indicator.offsetWidth;
+                indicator.classList.add('is-animated');
+                window.requestAnimationFrame(function () {
+                    hasMovedToActive = true;
+                    placeIndicator(activeLink);
+                });
+            } else {
+                hasMovedToActive = true;
+                placeIndicator(activeLink);
+                window.requestAnimationFrame(function () {
+                    indicator.classList.add('is-animated');
+                });
+            }
+        } else {
+            indicator.style.opacity = '0';
+        }
+
+        if (document.fonts && document.fonts.ready && activeLink) {
+            document.fonts.ready.then(function () {
+                if (hasMovedToActive) {
+                    placeIndicator(activeLink);
+                }
+            });
+        }
+
+        links.forEach(function (link) {
+            link.addEventListener('click', function (ev) {
+                if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) {
+                    return;
+                }
+                if (!activeLink || link === activeLink) {
+                    return;
+                }
+                try {
+                    sessionStorage.setItem(NAV_PREV_KEY, JSON.stringify({
+                        left: activeLink.offsetLeft,
+                        top: activeLink.offsetTop,
+                        width: activeLink.offsetWidth,
+                        height: activeLink.offsetHeight,
+                        ts: Date.now()
+                    }));
+                } catch (err) {
+                    // Ignore si sessionStorage bloqué
+                }
+            });
+        });
+
+        window.addEventListener('resize', function () {
+            if (!activeLink) {
+                return;
+            }
+            indicator.classList.remove('is-animated');
+            placeIndicator(activeLink);
+            window.requestAnimationFrame(function () {
+                indicator.classList.add('is-animated');
+            });
+        });
+    }
+
+    initNavIndicator();
+
+    // -------------------------------------------------------------------------
+    // Élastique overscroll mobile (haut/bas) + Pull-to-Refresh animé
+    // -------------------------------------------------------------------------
+    function initMobileOverscroll() {
+        if (!('ontouchstart' in window || (navigator.maxTouchPoints && navigator.maxTouchPoints > 0))) {
+            return;
+        }
+        var targets = [
+            document.querySelector('main'),
+            document.querySelector('.site-footer')
+        ].filter(Boolean);
+        if (!targets.length) {
+            return;
+        }
+
+        var ptrEl = document.createElement('div');
+        ptrEl.className = 'ptr-indicator';
+        ptrEl.setAttribute('aria-hidden', 'true');
+        ptrEl.innerHTML =
+            '<div class="ptr-pill">' +
+            '<span class="ptr-icon">' +
+            '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' +
+            '<path d="M21 12a9 9 0 1 1-2.64-6.36"/>' +
+            '<path d="M21 3v6h-6"/>' +
+            '</svg>' +
+            '</span>' +
+            '<span class="ptr-label">Tirer pour actualiser</span>' +
+            '</div>';
+        document.body.appendChild(ptrEl);
+
+        var ptrIconSvg = ptrEl.querySelector('.ptr-icon svg');
+        var ptrLabel = ptrEl.querySelector('.ptr-label');
+
+        var MAX_PULL_TOP = 110;
+        var MAX_PULL_BOTTOM = 82;
+        var REFRESH_THRESHOLD = 66;
+
+        var startX = 0;
+        var startY = 0;
+        var startTarget = null;
+        var pullMode = null;
+        var anchorY = null;
+        var currentPull = 0;
+        var hasVibratedReady = false;
+        var isRefreshing = false;
+        var snapTimer = null;
+
+        function rubberBand(distance, maxPull) {
+            var sign = distance < 0 ? -1 : 1;
+            return sign * maxPull * (1 - Math.exp(-Math.abs(distance) / (maxPull * 1.9)));
+        }
+
+        function canAncestorScroll(target, direction) {
+            if (!target || typeof target.closest !== 'function') {
+                return false;
+            }
+            if (target.closest('dialog[open], .mobile-drawer, .profile-dropdown, .custom-select-menu, input, textarea, select, canvas')) {
+                return true;
+            }
+            var el = target;
+            while (el && el !== document.body && el !== document.documentElement) {
+                var cs = window.getComputedStyle(el);
+                var oy = cs.overflowY;
+                if ((oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight + 1) {
+                    if (direction === 'down' && el.scrollTop > 0) {
+                        return true;
+                    }
+                    if (direction === 'up' && el.scrollTop + el.clientHeight < el.scrollHeight - 1) {
+                        return true;
+                    }
+                }
+                el = el.parentElement;
+            }
+            return false;
+        }
+
+        function resetPtrVisual() {
+            ptrEl.classList.remove('is-dragging', 'is-ready');
+            ptrEl.style.opacity = '';
+            ptrEl.style.transform = '';
+            if (ptrIconSvg) {
+                ptrIconSvg.style.transform = '';
+            }
+            if (ptrLabel) {
+                ptrLabel.textContent = 'Tirer pour actualiser';
+            }
+        }
+
+        function clearTargetTransforms() {
+            targets.forEach(function (el) {
+                el.classList.remove('is-rubber-snapping');
+                el.style.transform = '';
+            });
+        }
+
+        window.addEventListener('touchstart', function (ev) {
+            if (isRefreshing) {
+                return;
+            }
+            if (window.innerWidth > 960 || document.body.classList.contains('drawer-open') || document.querySelector('dialog[open]') || ev.touches.length !== 1) {
+                startTarget = null;
+                pullMode = null;
+                anchorY = null;
+                return;
+            }
+            if (snapTimer) {
+                clearTimeout(snapTimer);
+                snapTimer = null;
+                clearTargetTransforms();
+            }
+            startX = ev.touches[0].clientX;
+            startY = ev.touches[0].clientY;
+            startTarget = ev.target;
+            pullMode = null;
+            anchorY = null;
+            currentPull = 0;
+            hasVibratedReady = false;
+
+            var topbar = document.querySelector('.topbar');
+            var ptrTop = topbar ? Math.max(0, Math.round(topbar.getBoundingClientRect().bottom)) : 10;
+            ptrEl.style.setProperty('--ptr-top', ptrTop + 'px');
+        }, { passive: true });
+
+        window.addEventListener('touchmove', function (ev) {
+            if (isRefreshing || !startTarget || ev.touches.length !== 1) {
+                return;
+            }
+            if (window.innerWidth > 960 || document.body.classList.contains('drawer-open') || document.querySelector('dialog[open]')) {
+                return;
+            }
+
+            var touch = ev.touches[0];
+            var dx = touch.clientX - startX;
+            var dy = touch.clientY - startY;
+
+            if (!pullMode) {
+                if (Math.abs(dy) <= 8 || Math.abs(dy) <= Math.abs(dx) * 1.15) {
+                    return;
+                }
+                var atTop = window.scrollY <= 1;
+                var atBottom = (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2);
+                if (atTop && dy > 0 && !canAncestorScroll(startTarget, 'down')) {
+                    pullMode = 'top';
+                    anchorY = touch.clientY;
+                } else if (atBottom && dy < 0 && !canAncestorScroll(startTarget, 'up')) {
+                    pullMode = 'bottom';
+                    anchorY = touch.clientY;
+                } else {
+                    startTarget = null;
+                    return;
+                }
+            }
+
+            var rawDelta = touch.clientY - anchorY;
+            if ((pullMode === 'top' && rawDelta <= 0) || (pullMode === 'bottom' && rawDelta >= 0)) {
+                pullMode = null;
+                currentPull = 0;
+                hasVibratedReady = false;
+                clearTargetTransforms();
+                resetPtrVisual();
+                return;
+            }
+
+            if (ev.cancelable) {
+                ev.preventDefault();
+            }
+
+            currentPull = rubberBand(rawDelta, pullMode === 'top' ? MAX_PULL_TOP : MAX_PULL_BOTTOM);
+            targets.forEach(function (el) {
+                el.classList.remove('is-rubber-snapping');
+                el.style.transform = 'translate3d(0, ' + currentPull.toFixed(1) + 'px, 0)';
+            });
+
+            if (pullMode === 'top') {
+                var progress = Math.min(1, currentPull / REFRESH_THRESHOLD);
+                var ready = currentPull >= REFRESH_THRESHOLD;
+                ptrEl.classList.add('is-dragging');
+                ptrEl.classList.toggle('is-ready', ready);
+                ptrEl.style.opacity = String(Math.min(1, currentPull / 38));
+                var ptrY = Math.max(-36, Math.min(14, currentPull - 46));
+                var scale = 0.85 + 0.15 * progress;
+                ptrEl.style.transform = 'translate3d(-50%, ' + ptrY.toFixed(1) + 'px, 0) scale(' + scale.toFixed(3) + ')';
+                if (ptrIconSvg) {
+                    ptrIconSvg.style.transform = 'rotate(' + (progress * 200).toFixed(1) + 'deg)';
+                }
+                if (ptrLabel) {
+                    ptrLabel.textContent = ready ? 'Relâcher pour actualiser' : 'Tirer pour actualiser';
+                }
+                if (ready && !hasVibratedReady) {
+                    hasVibratedReady = true;
+                    if (navigator.vibrate) {
+                        try {
+                            navigator.vibrate(10);
+                        } catch (err) {
+                            // Ignore si vibration refusée
+                        }
+                    }
+                }
+            }
+        }, { passive: false });
+
+        function endTouchPull() {
+            if (isRefreshing) {
+                return;
+            }
+            var mode = pullMode;
+            var pulled = currentPull;
+            startTarget = null;
+            pullMode = null;
+            anchorY = null;
+            currentPull = 0;
+            hasVibratedReady = false;
+
+            if (mode === 'top' && pulled >= REFRESH_THRESHOLD) {
+                isRefreshing = true;
+                ptrEl.classList.remove('is-dragging', 'is-ready');
+                ptrEl.classList.add('is-refreshing');
+                ptrEl.style.opacity = '';
+                ptrEl.style.transform = '';
+                if (ptrIconSvg) {
+                    ptrIconSvg.style.transform = '';
+                }
+                if (ptrLabel) {
+                    ptrLabel.textContent = 'Actualisation…';
+                }
+                targets.forEach(function (el) {
+                    el.classList.add('is-rubber-snapping');
+                    el.style.transform = 'translate3d(0, 56px, 0)';
+                });
+                setTimeout(function () {
+                    window.location.reload();
+                }, 360);
+                return;
+            }
+
+            if (pulled !== 0) {
+                resetPtrVisual();
+                targets.forEach(function (el) {
+                    el.classList.add('is-rubber-snapping');
+                    el.style.transform = 'translate3d(0, 0, 0)';
+                });
+                snapTimer = setTimeout(function () {
+                    snapTimer = null;
+                    clearTargetTransforms();
+                }, 400);
+            }
+        }
+
+        window.addEventListener('touchend', endTouchPull, { passive: true });
+        window.addEventListener('touchcancel', endTouchPull, { passive: true });
+    }
+
+    initMobileOverscroll();
 
     // -------------------------------------------------------------------------
     // Thème Clair / Sombre (icônes SVG Discord)
@@ -496,25 +862,158 @@
         });
     }
 
-    var addGameFileInput = document.getElementById('addGameFileInput');
-    var addGamePreviewWrap = document.getElementById('addGamePreviewWrap');
-    var addGamePreviewImg = document.getElementById('addGamePreviewImg');
-    if (addGameFileInput && addGamePreviewWrap && addGamePreviewImg) {
-        addGameFileInput.addEventListener('change', function () {
-            var file = addGameFileInput.files && addGameFileInput.files[0];
-            if (!file) {
-                addGamePreviewWrap.hidden = true;
-                addGamePreviewImg.removeAttribute('src');
-                return;
+    function syncCoverUploader(boxEl) {
+        if (boxEl && typeof boxEl._syncCover === 'function') {
+            boxEl._syncCover();
+        }
+    }
+
+    function initCoverUploaders() {
+        document.querySelectorAll('.cover-upload-box[data-cover-uploader]').forEach(function (boxEl) {
+            var fileInput = boxEl.querySelector('.cover-upload-input');
+            var previewImg = boxEl.querySelector('.cover-upload-preview');
+            var clearBtn = boxEl.querySelector('.cover-upload-clear');
+            var formScope = boxEl.closest('form') || document;
+            var urlInput = formScope.querySelector('[data-cover-url-input]');
+            var syncToken = 0;
+
+            function showPreview(src) {
+                if (!previewImg) {
+                    return;
+                }
+                previewImg.src = src;
+                previewImg.hidden = false;
+                boxEl.classList.add('has-preview');
+                if (clearBtn) {
+                    clearBtn.hidden = false;
+                }
             }
-            var reader = new FileReader();
-            reader.onload = function (ev) {
-                addGamePreviewImg.src = ev.target.result;
-                addGamePreviewWrap.hidden = false;
-            };
-            reader.readAsDataURL(file);
+
+            function clearPreview() {
+                if (previewImg) {
+                    previewImg.hidden = true;
+                    previewImg.removeAttribute('src');
+                }
+                boxEl.classList.remove('has-preview');
+                if (clearBtn) {
+                    clearBtn.hidden = true;
+                }
+            }
+
+            function sync() {
+                var token = ++syncToken;
+                var file = fileInput && fileInput.files && fileInput.files[0];
+                if (file) {
+                    var reader = new FileReader();
+                    reader.onload = function (ev) {
+                        if (token !== syncToken) {
+                            return;
+                        }
+                        showPreview(ev.target.result);
+                    };
+                    reader.readAsDataURL(file);
+                    return;
+                }
+
+                var rawUrl = urlInput ? urlInput.value.trim() : '';
+                if (rawUrl !== '') {
+                    showPreview(rawUrl);
+                    return;
+                }
+
+                clearPreview();
+            }
+
+            boxEl._syncCover = sync;
+
+            if (previewImg) {
+                previewImg.addEventListener('error', function () {
+                    var hasLocalFile = fileInput && fileInput.files && fileInput.files.length > 0;
+                    if (!hasLocalFile) {
+                        clearPreview();
+                    }
+                });
+            }
+
+            boxEl.addEventListener('click', function (ev) {
+                if (ev.target.closest('.cover-upload-clear') || ev.target === fileInput) {
+                    return;
+                }
+                if (fileInput) {
+                    fileInput.click();
+                }
+            });
+
+            boxEl.addEventListener('keydown', function (ev) {
+                if ((ev.key === 'Enter' || ev.key === ' ') && ev.target === boxEl) {
+                    ev.preventDefault();
+                    if (fileInput) {
+                        fileInput.click();
+                    }
+                }
+            });
+
+            boxEl.addEventListener('dragenter', function (ev) {
+                ev.preventDefault();
+                boxEl.classList.add('is-dragover');
+            });
+
+            boxEl.addEventListener('dragover', function (ev) {
+                ev.preventDefault();
+                boxEl.classList.add('is-dragover');
+            });
+
+            boxEl.addEventListener('dragleave', function (ev) {
+                if (ev.relatedTarget && boxEl.contains(ev.relatedTarget)) {
+                    return;
+                }
+                boxEl.classList.remove('is-dragover');
+            });
+
+            boxEl.addEventListener('drop', function (ev) {
+                ev.preventDefault();
+                boxEl.classList.remove('is-dragover');
+                if (!fileInput || !ev.dataTransfer || !ev.dataTransfer.files || ev.dataTransfer.files.length === 0) {
+                    return;
+                }
+                if (typeof DataTransfer !== 'undefined') {
+                    var dt = new DataTransfer();
+                    dt.items.add(ev.dataTransfer.files[0]);
+                    fileInput.files = dt.files;
+                }
+                sync();
+            });
+
+            if (fileInput) {
+                fileInput.addEventListener('change', sync);
+            }
+
+            if (urlInput) {
+                urlInput.addEventListener('input', sync);
+                urlInput.addEventListener('change', sync);
+            }
+
+            if (clearBtn) {
+                clearBtn.addEventListener('click', function (ev) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    if (fileInput && fileInput.files && fileInput.files.length > 0) {
+                        fileInput.value = '';
+                        sync();
+                        return;
+                    }
+                    if (urlInput && urlInput.value.trim() !== '') {
+                        urlInput.value = '';
+                    }
+                    sync();
+                });
+            }
+
+            sync();
         });
     }
+
+    initCoverUploaders();
 
     // -------------------------------------------------------------------------
     // Helper API JSON & utilitaires
@@ -550,8 +1049,84 @@
     }
 
     // -------------------------------------------------------------------------
-    // Votes en direct (Intéressé / Pas intéressé / J'ai le jeu / Famille Steam)
+    // Votes en direct & pilules glissantes (Intéressé / Pas intéressé / Possession)
     // -------------------------------------------------------------------------
+    var INTEREST_TONES = { '1': 'tone-yes', '2': 'tone-maybe', '0': 'tone-no' };
+    var OWNED_TONES = { '1': 'tone-owned', '2': 'tone-family' };
+
+    function syncRowPillIndicator(rowEl, toneMap, animate) {
+        if (!rowEl) {
+            return;
+        }
+        var indicator = rowEl.querySelector('.vote-pill-indicator');
+        if (!indicator) {
+            return;
+        }
+        if (!animate) {
+            indicator.classList.remove('is-ready');
+        }
+        var activeBtn = rowEl.querySelector('.vote-btn.is-active');
+        Object.keys(toneMap).forEach(function (k) {
+            indicator.classList.remove(toneMap[k]);
+        });
+
+        if (!activeBtn || activeBtn.offsetWidth === 0 || activeBtn.offsetHeight === 0) {
+            indicator.classList.remove('is-visible');
+        } else {
+            var val = activeBtn.dataset.voteInterest !== undefined
+                ? activeBtn.dataset.voteInterest
+                : activeBtn.dataset.voteOwned;
+            var tone = toneMap[String(val)];
+            if (tone) {
+                indicator.classList.add(tone);
+            }
+            indicator.style.transform = 'translate3d(' + activeBtn.offsetLeft + 'px, ' + activeBtn.offsetTop + 'px, 0)';
+            indicator.style.width = activeBtn.offsetWidth + 'px';
+            indicator.style.height = activeBtn.offsetHeight + 'px';
+            indicator.classList.add('is-visible');
+        }
+
+        if (!animate && !prefersReducedMotion) {
+            void indicator.offsetWidth;
+            window.requestAnimationFrame(function () {
+                indicator.classList.add('is-ready');
+            });
+        }
+    }
+
+    function syncVoteIndicators(controlsEl, animate) {
+        if (!controlsEl) {
+            return;
+        }
+        controlsEl.classList.add('has-pill-indicators');
+        syncRowPillIndicator(controlsEl.querySelector('.vote-interest-row'), INTEREST_TONES, animate);
+        syncRowPillIndicator(controlsEl.querySelector('.vote-owned-row'), OWNED_TONES, animate);
+    }
+
+    function syncAllVoteIndicators(animate) {
+        document.querySelectorAll('.vote-controls').forEach(function (ctrl) {
+            syncVoteIndicators(ctrl, animate);
+        });
+    }
+
+    syncAllVoteIndicators(false);
+
+    if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(function () {
+            syncAllVoteIndicators(false);
+        });
+    }
+
+    var resizeVoteTimer = 0;
+    window.addEventListener('resize', function () {
+        if (resizeVoteTimer) {
+            window.cancelAnimationFrame(resizeVoteTimer);
+        }
+        resizeVoteTimer = window.requestAnimationFrame(function () {
+            syncAllVoteIndicators(false);
+        });
+    });
+
     function updateVoteUI(controlsEl, interested, owned) {
         controlsEl.dataset.interested = interested === null ? '' : String(interested);
         controlsEl.dataset.owned = String(owned);
@@ -589,6 +1164,8 @@
             btnFamily.setAttribute('aria-pressed', familyActive ? 'true' : 'false');
             btnFamily.textContent = familyActive ? '✅ Famille Steam' : '⬜ Famille Steam';
         }
+
+        syncVoteIndicators(controlsEl, !prefersReducedMotion);
     }
 
     var inFlightVoteByGame = {};
@@ -620,6 +1197,9 @@
             var votersPanel = document.querySelector('[data-voters-panel="' + gameId + '"]');
             var votersContent = votersPanel ? votersPanel.querySelector('.voters-content') : null;
             if (votersContent) {
+                if (typeof votersPanel._cleanupMorph === 'function') {
+                    votersPanel._cleanupMorph();
+                }
                 var wasExpanded = votersPanel.classList.contains('is-expanded');
                 votersContent.innerHTML = data.voters_html;
                 votersContent.querySelectorAll('img.avatar').forEach(attachAvatarFallback);
@@ -730,6 +1310,9 @@
         if (reapplyHideVotedBtn) {
             var justVotedVisible = document.querySelectorAll('.game-row.is-just-voted:not([hidden])').length;
             reapplyHideVotedBtn.hidden = !hideVotedActive || justVotedVisible === 0;
+            if (!reapplyHideVotedBtn.hidden) {
+                reapplyHideVotedBtn.textContent = 'Masquer les nouveaux votés (' + justVotedVisible + ')';
+            }
         }
 
         var visibleRows = document.querySelectorAll('.game-row:not([hidden])').length;
@@ -773,9 +1356,60 @@
             }
 
             row.hidden = !!(hiddenByVoted || hiddenBySearch);
+            if (!row.hidden && row.classList.contains('anim-reveal') && !row.classList.contains('is-visible')) {
+                var rect = row.getBoundingClientRect();
+                if (rect.top < window.innerHeight + 120) {
+                    row.classList.add('is-visible');
+                }
+            }
         });
         syncHideVotedControls();
+        syncAllVoteIndicators(false);
     }
+
+    function initCardReveal() {
+        var rows = document.querySelectorAll('.game-row');
+        if (prefersReducedMotion || rows.length === 0) {
+            return;
+        }
+        var observer = null;
+        if ('IntersectionObserver' in window) {
+            observer = new IntersectionObserver(function (entries) {
+                entries.forEach(function (entry) {
+                    if (entry.isIntersecting) {
+                        entry.target.classList.add('is-visible');
+                        observer.unobserve(entry.target);
+                    }
+                });
+            }, { rootMargin: '60px 0px', threshold: 0.03 });
+        }
+
+        var aboveIdx = 0;
+        var vpHeight = window.innerHeight || 900;
+        rows.forEach(function (row) {
+            row.classList.add('anim-reveal');
+            if (row.hidden) {
+                if (observer) {
+                    observer.observe(row);
+                }
+                return;
+            }
+            var rect = row.getBoundingClientRect();
+            if (rect.top < vpHeight + 40) {
+                row.style.setProperty('--reveal-delay', (Math.min(aboveIdx, 5) * 28) + 'ms');
+                aboveIdx++;
+                window.requestAnimationFrame(function () {
+                    row.classList.add('is-visible');
+                });
+            } else if (observer) {
+                observer.observe(row);
+            } else {
+                row.classList.add('is-visible');
+            }
+        });
+    }
+
+    initCardReveal();
 
     if (listSearchInput) {
         listSearchInput.addEventListener('input', function () {
@@ -838,6 +1472,348 @@
             return;
         }
 
+        function relRect(el, box) {
+            var r = el.getBoundingClientRect();
+            return {
+                x: r.left - box.left,
+                y: r.top - box.top,
+                w: r.width,
+                h: r.height
+            };
+        }
+
+        function toggleVotersPanelSmooth(panel) {
+            if (!panel) {
+                return;
+            }
+            if (typeof panel._cleanupMorph === 'function') {
+                panel._cleanupMorph();
+            }
+
+            var votersContent = panel.querySelector('.voters-content');
+            var nextExpanded = !panel.classList.contains('is-expanded');
+            var compactTrig = panel.querySelector('.voters-compact-trigger');
+            if (compactTrig) {
+                compactTrig.setAttribute('aria-expanded', nextExpanded ? 'true' : 'false');
+            }
+
+            if (prefersReducedMotion || !votersContent) {
+                panel.classList.toggle('is-expanded', nextExpanded);
+                return;
+            }
+
+            var startBox = votersContent.getBoundingClientRect();
+            var startHeight = startBox.height;
+            var fromMap = {};
+
+            if (nextExpanded) {
+                votersContent.querySelectorAll('.voter-ring[data-voter-id]').forEach(function (ring) {
+                    var uid = ring.getAttribute('data-voter-id');
+                    var av = ring.querySelector('.avatar');
+                    if (!uid || !av) {
+                        return;
+                    }
+                    var cs = window.getComputedStyle(ring);
+                    var dot = ring.querySelector('.voter-ring-dot[data-voter-dot]');
+                    fromMap[uid] = {
+                        ringRect: relRect(ring, startBox),
+                        ringColor: cs.borderColor,
+                        ringStyle: cs.borderStyle || 'solid',
+                        avatarEl: av,
+                        dotEl: dot,
+                        dotRect: dot ? relRect(dot, startBox) : null,
+                        dotType: dot ? dot.getAttribute('data-owned-type') : null
+                    };
+                });
+            } else {
+                votersContent.querySelectorAll('.voter-chip[data-voter-id]').forEach(function (chip) {
+                    var uid = chip.getAttribute('data-voter-id');
+                    var av = chip.querySelector('.avatar');
+                    if (!uid || !av) {
+                        return;
+                    }
+                    var badge = chip.querySelector('[data-voter-badge]');
+                    fromMap[uid] = {
+                        avatarEl: av,
+                        avatarRect: relRect(av, startBox),
+                        badgeEl: badge,
+                        badgeRect: badge ? relRect(badge, startBox) : null,
+                        badgeText: badge ? badge.textContent.trim() : '',
+                        badgeType: badge ? badge.getAttribute('data-owned-type') : null
+                    };
+                });
+            }
+
+            panel.classList.add('is-morphing');
+            panel.classList.toggle('is-expanded', nextExpanded);
+
+            var endBox = votersContent.getBoundingClientRect();
+            var endHeight = endBox.height;
+            var toMap = {};
+
+            if (nextExpanded) {
+                votersContent.querySelectorAll('.voter-chip[data-voter-id]').forEach(function (chip) {
+                    var uid = chip.getAttribute('data-voter-id');
+                    var av = chip.querySelector('.avatar');
+                    if (!uid || !av) {
+                        return;
+                    }
+                    var badge = chip.querySelector('[data-voter-badge]');
+                    toMap[uid] = {
+                        chipEl: chip,
+                        avatarEl: av,
+                        avatarRect: relRect(av, endBox),
+                        badgeEl: badge,
+                        badgeRect: badge ? relRect(badge, endBox) : null,
+                        badgeText: badge ? badge.textContent.trim() : '',
+                        badgeType: badge ? badge.getAttribute('data-owned-type') : null
+                    };
+                });
+            } else {
+                votersContent.querySelectorAll('.voter-ring[data-voter-id]').forEach(function (ring) {
+                    var uid = ring.getAttribute('data-voter-id');
+                    var av = ring.querySelector('.avatar');
+                    if (!uid || !av) {
+                        return;
+                    }
+                    var cs = window.getComputedStyle(ring);
+                    var dot = ring.querySelector('.voter-ring-dot[data-voter-dot]');
+                    toMap[uid] = {
+                        ringEl: ring,
+                        ringRect: relRect(ring, endBox),
+                        ringColor: cs.borderColor,
+                        ringStyle: cs.borderStyle || 'solid',
+                        avatarEl: av,
+                        dotEl: dot,
+                        dotRect: dot ? relRect(dot, endBox) : null,
+                        dotType: dot ? dot.getAttribute('data-owned-type') : null
+                    };
+                });
+            }
+
+            var hiddenEls = [];
+            var fadeEls = [];
+
+            if (nextExpanded) {
+                Object.keys(toMap).forEach(function (uid) {
+                    if (!fromMap[uid]) {
+                        return;
+                    }
+                    toMap[uid].avatarEl.classList.add('is-morph-hidden');
+                    hiddenEls.push(toMap[uid].avatarEl);
+                    if (fromMap[uid].dotRect && toMap[uid].badgeRect && toMap[uid].badgeEl) {
+                        toMap[uid].badgeEl.classList.add('is-morph-hidden');
+                        hiddenEls.push(toMap[uid].badgeEl);
+                    }
+                });
+                votersContent.querySelectorAll('.voter-group-title, .voter-name, .voters-collapse-hint').forEach(function (el, idx) {
+                    el.classList.add('voter-morph-fade');
+                    el.style.transitionDelay = (45 + idx * 18) + 'ms';
+                    fadeEls.push(el);
+                });
+            } else {
+                Object.keys(toMap).forEach(function (uid) {
+                    if (!fromMap[uid]) {
+                        return;
+                    }
+                    toMap[uid].ringEl.classList.add('is-morph-hidden');
+                    hiddenEls.push(toMap[uid].ringEl);
+                });
+                votersContent.querySelectorAll('.voters-expand-hint').forEach(function (el) {
+                    el.classList.add('voter-morph-fade');
+                    el.style.transitionDelay = '90ms';
+                    fadeEls.push(el);
+                });
+            }
+
+            votersContent.style.height = startHeight + 'px';
+            votersContent.style.overflow = nextExpanded ? 'hidden' : 'visible';
+
+            var layer = document.createElement('div');
+            layer.className = 'voter-morph-layer';
+            layer.setAttribute('aria-hidden', 'true');
+            votersContent.appendChild(layer);
+
+            var avatarAnimations = [];
+            var badgeAnimations = [];
+
+            Object.keys(toMap).forEach(function (uid) {
+                var from = fromMap[uid];
+                var to = toMap[uid];
+                if (!from) {
+                    return;
+                }
+
+                var avatarClone = from.avatarEl.cloneNode(true);
+                avatarClone.removeAttribute('id');
+
+                var ghostAvatar = document.createElement('div');
+                ghostAvatar.className = 'voter-morph-avatar';
+                ghostAvatar.appendChild(avatarClone);
+
+                if (nextExpanded) {
+                    ghostAvatar.style.transform = 'translate3d(' + from.ringRect.x + 'px, ' + from.ringRect.y + 'px, 0)';
+                    ghostAvatar.style.width = from.ringRect.w + 'px';
+                    ghostAvatar.style.height = from.ringRect.h + 'px';
+                    ghostAvatar.style.padding = '2px';
+                    ghostAvatar.style.border = '2.5px ' + from.ringStyle + ' ' + from.ringColor;
+                } else {
+                    ghostAvatar.style.transform = 'translate3d(' + from.avatarRect.x + 'px, ' + from.avatarRect.y + 'px, 0)';
+                    ghostAvatar.style.width = from.avatarRect.w + 'px';
+                    ghostAvatar.style.height = from.avatarRect.h + 'px';
+                    ghostAvatar.style.padding = '0px';
+                    ghostAvatar.style.border = '0px ' + to.ringStyle + ' transparent';
+                }
+
+                layer.appendChild(ghostAvatar);
+                avatarAnimations.push({
+                    el: ghostAvatar,
+                    to: to,
+                    nextExpanded: nextExpanded
+                });
+
+                if (nextExpanded && from.dotRect && to.badgeRect) {
+                    var badgeType = to.badgeType === 'family' ? 'family' : 'owned';
+                    var ghostBadge = document.createElement('div');
+                    ghostBadge.className = 'voter-morph-badge is-' + badgeType;
+                    var badgeLabel = document.createElement('span');
+                    badgeLabel.className = 'voter-morph-badge-label';
+                    badgeLabel.textContent = to.badgeText || (badgeType === 'family' ? 'Famille' : 'Possède');
+                    ghostBadge.appendChild(badgeLabel);
+
+                    ghostBadge.style.transform = 'translate3d(' + from.dotRect.x + 'px, ' + from.dotRect.y + 'px, 0)';
+                    ghostBadge.style.width = from.dotRect.w + 'px';
+                    ghostBadge.style.height = from.dotRect.h + 'px';
+                    ghostBadge.style.borderRadius = '999px';
+                    ghostBadge.style.backgroundColor = from.dotType === 'family' ? 'var(--family)' : 'var(--owned)';
+                    ghostBadge.style.border = '2px solid var(--surface)';
+                    badgeLabel.style.opacity = '0';
+                    badgeLabel.style.transform = 'scale(0.35)';
+
+                    layer.appendChild(ghostBadge);
+                    badgeAnimations.push({
+                        el: ghostBadge,
+                        label: badgeLabel,
+                        toRect: to.badgeRect,
+                        toType: badgeType,
+                        expanding: true
+                    });
+                } else if (!nextExpanded && from.badgeRect && to.dotRect) {
+                    var collapseType = from.badgeType === 'family' ? 'family' : 'owned';
+                    var ghostCollapseBadge = document.createElement('div');
+                    ghostCollapseBadge.className = 'voter-morph-badge is-' + collapseType;
+                    var collapseLabel = document.createElement('span');
+                    collapseLabel.className = 'voter-morph-badge-label';
+                    collapseLabel.textContent = from.badgeText || (collapseType === 'family' ? 'Famille' : 'Possède');
+                    ghostCollapseBadge.appendChild(collapseLabel);
+
+                    ghostCollapseBadge.style.transform = 'translate3d(' + from.badgeRect.x + 'px, ' + from.badgeRect.y + 'px, 0)';
+                    ghostCollapseBadge.style.width = from.badgeRect.w + 'px';
+                    ghostCollapseBadge.style.height = from.badgeRect.h + 'px';
+                    ghostCollapseBadge.style.borderRadius = '4px';
+                    ghostCollapseBadge.style.backgroundColor = collapseType === 'family' ? 'var(--family-soft)' : 'var(--owned-soft)';
+                    ghostCollapseBadge.style.border = '0px solid var(--surface)';
+                    collapseLabel.style.opacity = '1';
+                    collapseLabel.style.transform = 'scale(1)';
+
+                    layer.appendChild(ghostCollapseBadge);
+                    badgeAnimations.push({
+                        el: ghostCollapseBadge,
+                        label: collapseLabel,
+                        toRect: to.dotRect,
+                        toType: to.dotType === 'family' ? 'family' : 'owned',
+                        expanding: false
+                    });
+                }
+            });
+
+            void votersContent.offsetHeight;
+
+            votersContent.style.transition = 'height 310ms var(--ease-smooth)';
+            votersContent.style.height = endHeight + 'px';
+
+            avatarAnimations.forEach(function (item) {
+                var el = item.el;
+                el.style.transition = 'transform 310ms var(--ease-spring), width 290ms var(--ease-smooth), height 290ms var(--ease-smooth), padding 240ms var(--ease-smooth), border-width 220ms ease, border-color 200ms ease';
+                if (item.nextExpanded) {
+                    el.style.transform = 'translate3d(' + item.to.avatarRect.x + 'px, ' + item.to.avatarRect.y + 'px, 0)';
+                    el.style.width = item.to.avatarRect.w + 'px';
+                    el.style.height = item.to.avatarRect.h + 'px';
+                    el.style.padding = '0px';
+                    el.style.borderWidth = '0px';
+                    el.style.borderColor = 'transparent';
+                } else {
+                    el.style.transform = 'translate3d(' + item.to.ringRect.x + 'px, ' + item.to.ringRect.y + 'px, 0)';
+                    el.style.width = item.to.ringRect.w + 'px';
+                    el.style.height = item.to.ringRect.h + 'px';
+                    el.style.padding = '2px';
+                    el.style.borderWidth = '2.5px';
+                    el.style.borderColor = item.to.ringColor;
+                }
+            });
+
+            badgeAnimations.forEach(function (item) {
+                var el = item.el;
+                var lbl = item.label;
+                el.style.transition = 'transform 310ms var(--ease-spring), width 300ms var(--ease-spring), height 280ms var(--ease-smooth), border-radius 260ms var(--ease-smooth), background-color 240ms ease, border-width 200ms ease';
+                el.style.transform = 'translate3d(' + item.toRect.x + 'px, ' + item.toRect.y + 'px, 0)';
+                el.style.width = item.toRect.w + 'px';
+                el.style.height = item.toRect.h + 'px';
+                if (item.expanding) {
+                    el.style.borderRadius = '4px';
+                    el.style.backgroundColor = item.toType === 'family' ? 'var(--family-soft)' : 'var(--owned-soft)';
+                    el.style.borderWidth = '0px';
+                    el.style.borderColor = 'transparent';
+                    lbl.style.transition = 'opacity 180ms ease 85ms, transform 240ms var(--ease-spring) 85ms';
+                    lbl.style.opacity = '1';
+                    lbl.style.transform = 'scale(1)';
+                } else {
+                    el.style.borderRadius = '999px';
+                    el.style.backgroundColor = item.toType === 'family' ? 'var(--family)' : 'var(--owned)';
+                    el.style.borderWidth = '2px';
+                    el.style.borderColor = 'var(--surface)';
+                    lbl.style.transition = 'opacity 95ms ease 0ms, transform 140ms ease 0ms';
+                    lbl.style.opacity = '0';
+                    lbl.style.transform = 'scale(0.35)';
+                }
+            });
+
+            fadeEls.forEach(function (el) {
+                el.classList.add('is-visible');
+            });
+
+            var cleaned = false;
+            var timer = null;
+            function cleanupMorph() {
+                if (cleaned) {
+                    return;
+                }
+                cleaned = true;
+                if (timer) {
+                    clearTimeout(timer);
+                    timer = null;
+                }
+                if (layer.parentNode) {
+                    layer.parentNode.removeChild(layer);
+                }
+                hiddenEls.forEach(function (el) {
+                    el.classList.remove('is-morph-hidden');
+                });
+                fadeEls.forEach(function (el) {
+                    el.classList.remove('voter-morph-fade', 'is-visible');
+                    el.style.transitionDelay = '';
+                });
+                panel.classList.remove('is-morphing');
+                votersContent.style.height = '';
+                votersContent.style.overflow = '';
+                votersContent.style.transition = '';
+                panel._cleanupMorph = null;
+            }
+
+            panel._cleanupMorph = cleanupMorph;
+            timer = setTimeout(cleanupMorph, 350);
+        }
+
         var votersToggle = ev.target.closest('[data-voters-toggle]');
         if (votersToggle) {
             if (window.matchMedia && !window.matchMedia('(max-width: 960px)').matches) {
@@ -845,12 +1821,7 @@
             }
             var panel = votersToggle.closest('.voters-panel');
             if (panel) {
-                var nextExpanded = !panel.classList.contains('is-expanded');
-                panel.classList.toggle('is-expanded', nextExpanded);
-                var compactTrig = panel.querySelector('.voters-compact-trigger');
-                if (compactTrig) {
-                    compactTrig.setAttribute('aria-expanded', nextExpanded ? 'true' : 'false');
-                }
+                toggleVotersPanelSmooth(panel);
             }
             return;
         }
@@ -888,13 +1859,33 @@
     // -------------------------------------------------------------------------
     // Fermeture des modales & confirmation anti-missclick
     // -------------------------------------------------------------------------
+    function closeDialogSmooth(dlg) {
+        if (!dlg || typeof dlg.close !== 'function' || !dlg.open) {
+            return;
+        }
+        if (prefersReducedMotion) {
+            dlg.close();
+            return;
+        }
+        if (dlg.dataset.closing === '1') {
+            return;
+        }
+        dlg.dataset.closing = '1';
+        dlg.classList.add('is-closing');
+        setTimeout(function () {
+            delete dlg.dataset.closing;
+            dlg.classList.remove('is-closing');
+            if (dlg.open) {
+                dlg.close();
+            }
+        }, 155);
+    }
+
     document.querySelectorAll('[data-close-modal]').forEach(function (btn) {
         btn.addEventListener('click', function () {
             var id = btn.getAttribute('data-close-modal');
             var dlg = document.getElementById(id);
-            if (dlg && typeof dlg.close === 'function') {
-                dlg.close();
-            }
+            closeDialogSmooth(dlg);
         });
     });
 
@@ -903,8 +1894,14 @@
             return;
         }
         dlg.addEventListener('click', function (ev) {
-            if (ev.target === dlg && typeof dlg.close === 'function') {
-                dlg.close();
+            if (ev.target === dlg) {
+                closeDialogSmooth(dlg);
+            }
+        });
+        dlg.addEventListener('cancel', function (ev) {
+            if (!prefersReducedMotion) {
+                ev.preventDefault();
+                closeDialogSmooth(dlg);
             }
         });
     });
@@ -931,9 +1928,7 @@
                 }
                 confirmModal.removeEventListener('cancel', onEscape);
                 confirmModal.removeEventListener('click', onBackdropClick);
-                if (confirmModal.open) {
-                    confirmModal.close();
-                }
+                closeDialogSmooth(confirmModal);
                 resolve(result);
             }
 
@@ -1052,7 +2047,7 @@
         } else if (profileModal && profileModal.open) {
             setTimeout(function () {
                 if (profileModal.open) {
-                    profileModal.close();
+                    closeDialogSmooth(profileModal);
                 }
             }, 450);
         }
@@ -1193,6 +2188,7 @@
 
     var tagDeleteMode = false;
     var modalGameId = 0;
+    var modalFormTarget = null;
     var modalActiveTagIds = [];
     var tagModalDirty = false;
     var editModalTagsDirty = false;
@@ -1227,7 +2223,32 @@
         });
     }
 
-    function renderTagCheckboxes(containerEl, selectedIds, searchInputEl, countEl) {
+    function createInlineTagAddButton(targetMode) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'tag-add-inline-btn js-open-form-tag-modal';
+        btn.dataset.tagTarget = targetMode;
+        btn.title = 'Créer ou gérer des tags';
+        btn.setAttribute('aria-label', 'Créer ou gérer des tags');
+        btn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+        return btn;
+    }
+
+    function getCheckedTagIds(containerEl) {
+        if (!containerEl) {
+            return [];
+        }
+        var ids = [];
+        containerEl.querySelectorAll('input[type="checkbox"]:checked').forEach(function (cb) {
+            var v = Number(cb.value);
+            if (v > 0) {
+                ids.push(v);
+            }
+        });
+        return ids;
+    }
+
+    function renderTagCheckboxes(containerEl, selectedIds, searchInputEl, countEl, targetMode) {
         if (!containerEl) {
             return;
         }
@@ -1240,8 +2261,11 @@
         if (allTags.length === 0) {
             var empty = document.createElement('span');
             empty.className = 'muted';
-            empty.textContent = 'Aucun tag pour l\'instant — crée-en ci-dessous.';
+            empty.textContent = 'Aucun tag pour l\'instant.';
             containerEl.appendChild(empty);
+            if (targetMode) {
+                containerEl.appendChild(createInlineTagAddButton(targetMode));
+            }
             updateSelectedCount(containerEl, countEl);
             return;
         }
@@ -1261,6 +2285,10 @@
             containerEl.appendChild(lbl);
         });
 
+        if (targetMode) {
+            containerEl.appendChild(createInlineTagAddButton(targetMode));
+        }
+
         if (searchInputEl) {
             filterCheckboxList(containerEl, searchInputEl.value);
         }
@@ -1271,11 +2299,14 @@
         if (!addGameTagsList) {
             return;
         }
-        var checked = [];
-        addGameTagsList.querySelectorAll('input[type="checkbox"]:checked').forEach(function (cb) {
-            checked.push(Number(cb.value));
-        });
-        renderTagCheckboxes(addGameTagsList, checked, addGameTagSearch, addGameTagsCount);
+        renderTagCheckboxes(addGameTagsList, getCheckedTagIds(addGameTagsList), addGameTagSearch, addGameTagsCount, 'add');
+    }
+
+    function refreshEditGameTagsList() {
+        if (!editGameTagsList) {
+            return;
+        }
+        renderTagCheckboxes(editGameTagsList, getCheckedTagIds(editGameTagsList), editGameTagSearch, editGameTagsCount, 'edit');
     }
 
     if (addGameTagSearch && addGameTagsList) {
@@ -1308,7 +2339,17 @@
         }
         var tagsWrap = row.querySelector('[data-game-tags="' + gameId + '"]');
         if (tagsWrap && typeof tagsHtml === 'string') {
+            var existingIds = {};
+            tagsWrap.querySelectorAll('.js-remove-game-tag[data-tag-id]').forEach(function (b) {
+                existingIds[b.dataset.tagId] = true;
+            });
             tagsWrap.innerHTML = tagsHtml;
+            tagsWrap.querySelectorAll('.tag-pill').forEach(function (pill) {
+                var btn = pill.querySelector('.js-remove-game-tag[data-tag-id]');
+                if (btn && !existingIds[btn.dataset.tagId]) {
+                    pill.classList.add('tag-pill-enter');
+                }
+            });
         }
         if (Array.isArray(tagIds)) {
             var joined = tagIds.join(',');
@@ -1352,6 +2393,22 @@
 
     function toggleTagOnModalGame(gameId, tagId, attach) {
         tagModalDirty = true;
+        if (modalFormTarget) {
+            var nextIds = modalActiveTagIds.filter(function (id) {
+                return Number(id) !== Number(tagId);
+            });
+            if (attach) {
+                nextIds.push(Number(tagId));
+            }
+            if (modalFormTarget === 'edit') {
+                editModalTagsDirty = true;
+                renderTagCheckboxes(editGameTagsList, nextIds, editGameTagSearch, editGameTagsCount, 'edit');
+            } else {
+                renderTagCheckboxes(addGameTagsList, nextIds, addGameTagSearch, addGameTagsCount, 'add');
+            }
+            renderTagModalPills(0, nextIds);
+            return;
+        }
         var fd = new FormData();
         fd.append('action', 'toggle_game_tag');
         fd.append('game_id', String(gameId));
@@ -1481,6 +2538,7 @@
                         if (Array.isArray(data.all_tags)) {
                             allTags = data.all_tags;
                             refreshAddGameTagsList();
+                            refreshEditGameTagsList();
                         }
                         removeTagFromAllCardsDOM(t.id);
                         var remainingActive = modalActiveTagIds.filter(function (id) {
@@ -1508,7 +2566,7 @@
 
     if (quickTagNameInput) {
         quickTagNameInput.addEventListener('input', function () {
-            if (modalGameId > 0) {
+            if (modalGameId > 0 || modalFormTarget) {
                 renderTagModalPills(modalGameId, modalActiveTagIds);
             }
         });
@@ -1518,9 +2576,15 @@
         toggleTagDeleteModeBtn.addEventListener('click', function () {
             tagDeleteMode = !tagDeleteMode;
             syncDeleteModeButton();
-            if (modalGameId > 0) {
+            if (modalGameId > 0 || modalFormTarget) {
                 renderTagModalPills(modalGameId, modalActiveTagIds);
             }
+        });
+    }
+
+    if (gameTagsModal) {
+        gameTagsModal.addEventListener('close', function () {
+            modalFormTarget = null;
         });
     }
 
@@ -1537,6 +2601,7 @@
             if (Array.isArray(data.all_tags)) {
                 allTags = data.all_tags;
                 refreshAddGameTagsList();
+                refreshEditGameTagsList();
             }
             var freshIds = Array.isArray(data.game_tags)
                 ? data.game_tags.map(function (gt) { return Number(gt.id); })
@@ -1580,12 +2645,30 @@
                 }
                 if (Array.isArray(data.all_tags)) {
                     allTags = data.all_tags;
-                    refreshAddGameTagsList();
                 }
                 if (gid > 0 && Array.isArray(data.game_tags)) {
+                    refreshAddGameTagsList();
+                    refreshEditGameTagsList();
                     var newIds = data.game_tags.map(function (gt) { return Number(gt.id); });
                     updateGameTagsDOM(gid, data.game_tags_html, newIds);
                     renderTagModalPills(gid, newIds);
+                } else if (gid === 0 && modalFormTarget && data.tag) {
+                    var createdId = Number(data.tag.id);
+                    if (createdId > 0 && modalActiveTagIds.indexOf(createdId) === -1) {
+                        modalActiveTagIds.push(createdId);
+                    }
+                    if (modalFormTarget === 'edit') {
+                        editModalTagsDirty = true;
+                        renderTagCheckboxes(editGameTagsList, modalActiveTagIds, editGameTagSearch, editGameTagsCount, 'edit');
+                        refreshAddGameTagsList();
+                    } else {
+                        renderTagCheckboxes(addGameTagsList, modalActiveTagIds, addGameTagSearch, addGameTagsCount, 'add');
+                        refreshEditGameTagsList();
+                    }
+                    renderTagModalPills(0, modalActiveTagIds);
+                } else {
+                    refreshAddGameTagsList();
+                    refreshEditGameTagsList();
                 }
                 if (tagModalFeedback) {
                     tagModalFeedback.className = 'modal-feedback is-success';
@@ -1647,6 +2730,7 @@
             var row = document.getElementById('game-' + tgid);
             var titleNode = row ? row.querySelector('.game-title') : null;
             var initialTagIds = parseTagIds(openTagBtn.dataset.tagIds);
+            modalFormTarget = null;
             if (tagModalGameId) {
                 tagModalGameId.value = String(tgid);
             }
@@ -1673,6 +2757,40 @@
             return;
         }
 
+        var openFormTagBtn = ev.target.closest('.js-open-form-tag-modal');
+        if (openFormTagBtn && gameTagsModal) {
+            var targetMode = openFormTagBtn.dataset.tagTarget === 'edit' ? 'edit' : 'add';
+            var targetList = targetMode === 'edit' ? editGameTagsList : addGameTagsList;
+            var checkedIds = getCheckedTagIds(targetList);
+            modalFormTarget = targetMode;
+            modalGameId = 0;
+            if (tagModalGameId) {
+                tagModalGameId.value = '0';
+            }
+            if (gameTagsModalTitle) {
+                gameTagsModalTitle.textContent = targetMode === 'edit'
+                    ? 'Tags du jeu (modification)'
+                    : 'Tags du nouveau jeu';
+            }
+            if (quickTagNameInput) {
+                quickTagNameInput.value = '';
+            }
+            if (tagModalFeedback) {
+                tagModalFeedback.textContent = '';
+                tagModalFeedback.className = 'modal-feedback';
+            }
+            tagDeleteMode = false;
+            tagModalDirty = false;
+            syncDeleteModeButton();
+            renderTagModalPills(0, checkedIds);
+            gameTagsModal.classList.remove('is-closing');
+            gameTagsModal.showModal();
+            if (quickTagNameInput && !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) {
+                quickTagNameInput.focus();
+            }
+            return;
+        }
+
         var editBtn = ev.target.closest('.js-edit-game');
         if (editBtn && editGameModal) {
             var editGid = Number(editBtn.dataset.gameId || 0);
@@ -1690,16 +2808,12 @@
             if (editGameTagSearch) {
                 editGameTagSearch.value = '';
             }
-            renderTagCheckboxes(editGameTagsList, editInitialTagIds, editGameTagSearch, editGameTagsCount);
-            var newTagsField = document.getElementById('editGameNewTags');
-            if (newTagsField) {
-                newTagsField.value = '';
-            }
+            renderTagCheckboxes(editGameTagsList, editInitialTagIds, editGameTagSearch, editGameTagsCount, 'edit');
             var fileField = document.getElementById('editGameFile');
             if (fileField) {
                 fileField.value = '';
-                syncFileDropzone(fileField);
             }
+            syncCoverUploader(document.getElementById('editGameCoverUploader'));
             if (editGameFeedback) {
                 editGameFeedback.textContent = '';
                 editGameFeedback.className = 'modal-feedback';
@@ -1707,7 +2821,7 @@
             editGameModal.showModal();
             syncTagsFromServer(editGid, function (freshIds) {
                 if (!editModalTagsDirty) {
-                    renderTagCheckboxes(editGameTagsList, freshIds !== null ? freshIds : editInitialTagIds, editGameTagSearch, editGameTagsCount);
+                    renderTagCheckboxes(editGameTagsList, freshIds !== null ? freshIds : editInitialTagIds, editGameTagSearch, editGameTagsCount, 'edit');
                 }
             });
             return;
@@ -1761,6 +2875,7 @@
                 if (Array.isArray(data.all_tags)) {
                     allTags = data.all_tags;
                     refreshAddGameTagsList();
+                    refreshEditGameTagsList();
                 }
                 var g = data.game;
                 var row = document.getElementById('game-' + g.id);
@@ -1835,7 +2950,7 @@
                     }
                 }
                 if (editGameModal) {
-                    editGameModal.close();
+                    closeDialogSmooth(editGameModal);
                 }
             }).catch(function (err) {
                 if (editGameFeedback) {
@@ -1844,5 +2959,71 @@
                 }
             });
         });
+    }
+
+    // -------------------------------------------------------------------------
+    // Bouton flottant « Ajouter un jeu » & modale associée
+    // -------------------------------------------------------------------------
+    var floatingAddWrap = document.getElementById('floatingAddWrap');
+    var openAddGameModalBtn = document.getElementById('openAddGameModalBtn');
+    var addGameModal = document.getElementById('addGameModal');
+    var addGameModalFeedback = document.getElementById('addGameModalFeedback');
+    var addGameTitleInput = document.getElementById('addGameTitleInput');
+
+    function syncFloatingAddTopbarOffset() {
+        if (!floatingAddWrap) {
+            return;
+        }
+        var topbar = document.querySelector('.topbar');
+        if (topbar) {
+            var h = Math.round(topbar.getBoundingClientRect().height);
+            floatingAddWrap.style.setProperty('--topbar-h', h + 'px');
+        }
+    }
+
+    if (floatingAddWrap) {
+        syncFloatingAddTopbarOffset();
+        window.addEventListener('resize', syncFloatingAddTopbarOffset);
+        if (document.fonts && document.fonts.ready) {
+            document.fonts.ready.then(syncFloatingAddTopbarOffset);
+        }
+    }
+
+    function openAddGameModalDialog() {
+        if (!addGameModal || typeof addGameModal.showModal !== 'function') {
+            return;
+        }
+        syncCoverUploader(document.getElementById('addGameCoverUploader'));
+        addGameModal.classList.remove('is-closing');
+        if (!addGameModal.open) {
+            addGameModal.showModal();
+        }
+        if (addGameTitleInput && !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) {
+            addGameTitleInput.focus();
+        }
+    }
+
+    if (openAddGameModalBtn && addGameModal) {
+        openAddGameModalBtn.addEventListener('click', function () {
+            if (addGameModalFeedback) {
+                addGameModalFeedback.className = 'modal-feedback';
+                addGameModalFeedback.textContent = '';
+                addGameModalFeedback.hidden = true;
+            }
+            openAddGameModalDialog();
+        });
+    }
+
+    if (addGameModal && window.location.hash === '#add-game') {
+        var pageErrorAlert = document.querySelector('.alert.alert-error');
+        if (addGameModalFeedback && pageErrorAlert) {
+            addGameModalFeedback.className = 'modal-feedback is-error';
+            addGameModalFeedback.textContent = pageErrorAlert.textContent;
+            addGameModalFeedback.hidden = false;
+        }
+        openAddGameModalDialog();
+        if (window.history && typeof window.history.replaceState === 'function') {
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        }
     }
 })();

@@ -478,7 +478,8 @@
             var rankNum = idx + 1;
 
             var card = document.createElement('article');
-            card.className = 'panel rank-card';
+            card.className = 'panel rank-card rank-card-enter';
+            card.style.setProperty('--enter-delay', (Math.min(idx, 8) * 26) + 'ms');
 
             var rankCol = document.createElement('div');
             rankCol.className = 'rank-badge' + (rankNum <= 3 ? ' rank-top-' + rankNum : '');

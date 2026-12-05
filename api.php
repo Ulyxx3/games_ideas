@@ -328,7 +328,7 @@ if ($action === 'edit_game') {
     $removeImage = !empty($_POST['remove_image']) && (string) $_POST['remove_image'] === '1';
 
     if (!empty($_FILES['image_file']) && ($_FILES['image_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
-        $upload = compress_and_save_image($_FILES['image_file'], 'games', 800, 450, false, 80);
+        $upload = compress_and_save_image($_FILES['image_file'], 'games', 920, 430, false, 80);
         if (!$upload['ok']) {
             json_response(['ok' => false, 'error' => $upload['error']], 400);
         }
