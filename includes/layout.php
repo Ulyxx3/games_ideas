@@ -13,6 +13,7 @@ if (basename($_SERVER['PHP_SELF'] ?? '') === 'layout.php') {
  */
 function render_page_head(string $title, string $csrf): void
 {
+    send_security_headers();
     $cssVersion = @filemtime(APP_ROOT . '/assets/style.css') ?: 1;
     ?>
 <!DOCTYPE html>
@@ -24,6 +25,9 @@ function render_page_head(string $title, string $csrf): void
     <title><?= e($title) ?></title>
     <link rel="icon" type="image/png" href="assets/yoshi.png">
     <link rel="apple-touch-icon" href="assets/yoshi.png">
+    <link rel="preload" href="assets/fonts/ggsans.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="assets/fonts/ggsanssemibold.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="assets/fonts/ggsansbold.woff2" as="font" type="font/woff2" crossorigin>
     <script>
         (function () {
             try {
@@ -156,7 +160,7 @@ function render_app_topbar(array $currentUser, int $gamesCount, string $activePa
     </header>
 
     <div class="mobile-drawer-backdrop" id="mobileDrawerBackdrop" hidden></div>
-    <aside class="mobile-drawer" id="mobileDrawer" aria-label="Menu de navigation" aria-hidden="true">
+    <aside class="mobile-drawer" id="mobileDrawer" aria-label="Menu de navigation" aria-hidden="true" inert>
         <div class="mobile-drawer-header">
             <a href="index.php" class="brand-badge">
                 <img src="assets/yoshi.png" alt="" class="brand-icon">
@@ -227,11 +231,28 @@ function render_app_topbar(array $currentUser, int $gamesCount, string $activePa
 /**
  * Affiche un switch pilule façon Paramètres Discord.
  */
-function render_discord_switch(string $id, string $label, bool $checked = false): void
-{
+function render_discord_switch(
+    string $id,
+    string $label,
+    bool $checked = false,
+    string $inputClass = '',
+    array $dataAttrs = [],
+    string $titleAttr = ''
+): void {
+    $attrHtml = '';
+    if ($id !== '') {
+        $attrHtml .= ' id="' . e($id) . '"';
+    }
+    if ($inputClass !== '') {
+        $attrHtml .= ' class="' . e($inputClass) . '"';
+    }
+    foreach ($dataAttrs as $k => $v) {
+        $attrHtml .= ' data-' . e((string) $k) . '="' . e((string) $v) . '"';
+    }
+    $labelTitle = $titleAttr !== '' ? ' title="' . e($titleAttr) . '"' : '';
     ?>
-    <label class="discord-switch">
-        <input type="checkbox" id="<?= e($id) ?>"<?= $checked ? ' checked' : '' ?>>
+    <label class="discord-switch"<?= $labelTitle ?>>
+        <input type="checkbox"<?= $attrHtml ?><?= $checked ? ' checked' : '' ?>>
         <span class="discord-switch-track" aria-hidden="true">
             <span class="discord-switch-thumb">
                 <svg class="switch-icon-off" viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
@@ -277,8 +298,8 @@ function render_file_dropzone(
         <button type="button"
                 class="btn-icon file-dropzone-clear"
                 aria-label="Retirer le fichier sélectionné"
-                title="Retirer le fichier"
-                hidden>✕</button>
+                data-tooltip="Retirer le fichier"
+                hidden><?= discord_svg_icon('x', 14) ?></button>
     </div>
     <?php
 }
@@ -294,7 +315,7 @@ function render_shared_modals(array $currentUser): void
         <div class="modal-box">
             <div class="modal-header">
                 <h3>Mon profil</h3>
-                <button type="button" class="btn-icon" data-close-modal="profileModal" aria-label="Fermer">✕</button>
+                <button type="button" class="btn-icon" data-close-modal="profileModal" aria-label="Fermer"><?= discord_svg_icon('x', 15) ?></button>
             </div>
 
             <form id="pseudoForm" class="stack-form">
@@ -334,10 +355,11 @@ function render_shared_modals(array $currentUser): void
     <dialog class="modal modal-confirm" id="confirmModal">
         <div class="modal-box">
             <div class="modal-header">
-                <h3>⚠️ Attention</h3>
-                <button type="button" class="btn-icon" id="confirmCloseBtn" aria-label="Fermer">✕</button>
+                <h3 class="confirm-modal-title"><span class="confirm-title-icon"><?= discord_svg_icon('alert', 18) ?></span><span id="confirmModalTitle">Attention</span></h3>
+                <button type="button" class="btn-icon" id="confirmCloseBtn" aria-label="Fermer"><?= discord_svg_icon('x', 15) ?></button>
             </div>
             <p class="confirm-warning-box" id="confirmModalMessage"></p>
+            <p class="confirm-impact-badge" id="confirmModalImpact" hidden></p>
             <div class="modal-actions">
                 <button type="button" class="btn btn-ghost" id="confirmCancelBtn">Annuler</button>
                 <button type="button" class="btn btn-danger" id="confirmOkBtn">Supprimer</button>
@@ -366,5 +388,7 @@ function render_site_footer(): void
             </a>
         </div>
     </footer>
+    <div class="toast-stack" id="toastStack" aria-live="polite" aria-atomic="false"></div>
+    <div class="discord-tooltip" id="discordTooltip" role="tooltip" hidden></div>
     <?php
 }

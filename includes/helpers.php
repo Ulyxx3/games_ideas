@@ -11,6 +11,87 @@ if (basename($_SERVER['PHP_SELF'] ?? '') === 'helpers.php') {
 define('APP_ROOT', dirname(__DIR__));
 
 /**
+ * Envoie les en-têtes HTTP de sécurité standards si les headers ne sont pas encore envoyés.
+ */
+function send_security_headers(): void
+{
+    if (headers_sent()) {
+        return;
+    }
+    header('X-Content-Type-Options: nosniff');
+    header('X-Frame-Options: SAMEORIGIN');
+    header('Referrer-Policy: strict-origin-when-cross-origin');
+}
+
+/**
+ * Vérifie un mot de passe configuré (supporte password_hash() ou comparaison directe en temps constant).
+ */
+function verify_secret_password(string $configured, string $input): bool
+{
+    if ($configured === '') {
+        return false;
+    }
+    if (strpos($configured, '$2y$') === 0 || strpos($configured, '$2a$') === 0 || strpos($configured, '$argon2') === 0) {
+        return password_verify($input, $configured);
+    }
+    return hash_equals($configured, $input);
+}
+
+/**
+ * Retourne une icône SVG propre dans le style Discord (trait 2px).
+ */
+function discord_svg_icon(string $name, int $size = 16, string $extraClass = ''): string
+{
+    $cls = $extraClass !== '' ? ' class="' . e($extraClass) . '"' : '';
+    $base = '<svg' . $cls . ' viewBox="0 0 24 24" width="' . $size . '" height="' . $size . '" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
+
+    switch ($name) {
+        case 'edit':
+            return $base . '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+        case 'trash':
+            return $base . '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>';
+        case 'check':
+            return $base . '<polyline points="20 6 9 17 4 12"/></svg>';
+        case 'check-circle':
+            return $base . '<circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>';
+        case 'circle':
+            return $base . '<circle cx="12" cy="12" r="9"/></svg>';
+        case 'users':
+            return $base . '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>';
+        case 'plus':
+            return $base . '<path d="M12 5v14M5 12h14"/></svg>';
+        case 'x':
+            return $base . '<path d="M18 6L6 18M6 6l12 12"/></svg>';
+        case 'alert':
+            return $base . '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>';
+        case 'search':
+            return $base . '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>';
+        case 'refresh':
+            return $base . '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
+        case 'copy':
+            return $base . '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+        case 'volume-on':
+            return $base . '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+        case 'volume-off':
+            return $base . '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>';
+        case 'wheel':
+            return $base . '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3v6.5M12 14.5V21M3 12h6.5M14.5 12H21M5.64 5.64l4.6 4.6M13.76 13.76l4.6 4.6M18.36 5.64l-4.6 4.6M10.24 13.76l-4.6 4.6"/></svg>';
+        case 'steam':
+            return '<svg' . $cls . ' viewBox="0 0 24 24" width="' . $size . '" height="' . $size . '" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-9.95 9.05l5.36 2.21a2.84 2.84 0 0 1 1.6-.49l.08-.01 2.38-3.45v-.05a3.79 3.79 0 1 1 3.79 3.79h-.09l-3.4 2.43a2.84 2.84 0 0 1-5.64.51l-3.79-1.56A10 10 0 1 0 12 2Zm-2.99 15.13-1.2-.5a2.14 2.14 0 0 0 3.85-.82 2.14 2.14 0 0 0-1.15-2.36 2.1 2.1 0 0 0-.89-.2l1.24.51a1.57 1.57 0 1 1-1.85 2.37Zm6.25-5.27a2.52 2.52 0 1 0 0-5.04 2.52 2.52 0 0 0 0 5.04Zm0-4.08a1.56 1.56 0 1 1 0 3.12 1.56 1.56 0 0 1 0-3.12Z"/></svg>';
+        case 'chevron-down':
+            return $base . '<path d="M6 9l6 6 6-6"/></svg>';
+        case 'chevron-up':
+            return $base . '<path d="M18 15l-6-6-6 6"/></svg>';
+        case 'gamepad':
+            return $base . '<line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><circle cx="15" cy="13" r="1"/><circle cx="17" cy="11" r="1"/><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"/></svg>';
+        case 'external':
+            return $base . '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
+        default:
+            return '';
+    }
+}
+
+/**
  * Démarre la session PHP avec des options saines.
  */
 function start_app_session(): void
@@ -445,7 +526,7 @@ function compress_and_save_image(
             if ($angle !== 0) {
                 $rotated = @imagerotate($src, $angle, 0);
                 if ($rotated) {
-                    @imagedestroy($src);
+                    unset($src);
                     $src = $rotated;
                 }
             }
@@ -496,8 +577,7 @@ function compress_and_save_image(
         ? @imagewebp($dst, $dest, $quality)
         : @imagejpeg($dst, $dest, $quality);
 
-    @imagedestroy($src);
-    @imagedestroy($dst);
+    unset($src, $dst);
 
     if (!$saved || !is_file($dest)) {
         return ['ok' => false, 'error' => 'Échec lors de la compression de l\'image.'];
@@ -622,7 +702,7 @@ function render_voter_rings(array $voters, string $ringClass, string $opinionLab
         } elseif ($v['owned'] === 2) {
             $title .= ' · Famille Steam';
         }
-        $html .= '<span class="voter-ring ' . e($ringClass) . '" data-voter-id="' . $uid . '" title="' . e($title) . '">';
+        $html .= '<span class="voter-ring ' . e($ringClass) . '" data-voter-id="' . $uid . '" data-tooltip="' . e($title) . '" aria-label="' . e($title) . '">';
         $html .= render_avatar_html($v['avatar'], $v['pseudo'], 'avatar-sm');
         if ($v['owned'] === 1) {
             $html .= '<span class="voter-ring-dot voter-ring-dot-owned" data-voter-dot="' . $uid . '" data-owned-type="owned" aria-hidden="true"></span>';
@@ -699,6 +779,97 @@ function render_voters_html(array $votersData): string
 }
 
 /**
+ * Normalise une chaîne pour les recherches et comparaisons (minuscules sans accents).
+ */
+function normalize_search_text(string $value): string
+{
+    $lower = function_exists('mb_strtolower') ? mb_strtolower(trim($value), 'UTF-8') : strtolower(trim($value));
+    $map = [
+        'à' => 'a', 'â' => 'a', 'ä' => 'a', 'á' => 'a', 'ã' => 'a', 'å' => 'a',
+        'é' => 'e', 'è' => 'e', 'ê' => 'e', 'ë' => 'e',
+        'î' => 'i', 'ï' => 'i', 'ì' => 'i', 'í' => 'i',
+        'ô' => 'o', 'ö' => 'o', 'ò' => 'o', 'ó' => 'o', 'õ' => 'o',
+        'ù' => 'u', 'û' => 'u', 'ü' => 'u', 'ú' => 'u',
+        'ç' => 'c', 'ñ' => 'n', 'ÿ' => 'y',
+    ];
+    return strtr($lower, $map);
+}
+
+/**
+ * Détecte les contraintes min/max joueurs dans un nom de tag.
+ *
+ * @return array{isPlayerCount:bool, min:?int, max:?int}
+ */
+function parse_player_count_tag(string $tagName): array
+{
+    $norm = normalize_search_text($tagName);
+    $minPlayers = null;
+    $maxPlayers = null;
+
+    if (preg_match('/\b(\d+)\s*[-–]\s*(\d+)\s*(?:j|joueurs?)?\b/', $norm, $mRange) === 1) {
+        $minPlayers = (int) $mRange[1];
+        $maxPlayers = (int) $mRange[2];
+    } else {
+        if (preg_match('/\b(\d+)\s*(?:j\s*)?(?:max|maximum)\b/', $norm, $mMax) === 1
+            || preg_match('/\bmax(?:imum)?\s*(\d+)\b/', $norm, $mMax) === 1
+        ) {
+            $maxPlayers = (int) $mMax[1];
+        }
+        if (preg_match('/\b(\d+)\s*(?:j\s*)?(?:min|minimum)\b/', $norm, $mMin) === 1
+            || preg_match('/\bmin(?:imum)?\s*(\d+)\b/', $norm, $mMin) === 1
+        ) {
+            $minPlayers = (int) $mMin[1];
+        }
+        if ($minPlayers === null && $maxPlayers === null && preg_match('/\bsolo\b/', $norm) === 1) {
+            $maxPlayers = 1;
+        }
+    }
+
+    return [
+        'isPlayerCount' => ($minPlayers !== null || $maxPlayers !== null),
+        'min'           => $minPlayers,
+        'max'           => $maxPlayers,
+    ];
+}
+
+function tag_is_player_limit(string $tagName): bool
+{
+    $parsed = parse_player_count_tag($tagName);
+    return !empty($parsed['isPlayerCount']);
+}
+
+/**
+ * Retourne une couleur de rôle Discord sémantique pour un tag.
+ */
+function tag_role_color(string $tagName): string
+{
+    if (tag_is_player_limit($tagName)) {
+        return '#00a8fc';
+    }
+    $norm = normalize_search_text($tagName);
+
+    $groups = [
+        '#f23f42' => ['horreur', 'sombre', 'zombie', 'rage'],
+        '#23a559' => ['coop', 'groupe', 'detente', 'casual', 'humour', 'friendslop', 'cuisine'],
+        '#f0b232' => ['pvp', 'competitif', 'fps', 'tps', 'battle royale', 'moba', 'action', 'combat', 'extraction', 'destruction', 'tactique'],
+        '#b967ff' => ['rpg', 'fantasy', 'medieval', 'science fiction', 'espace', 'mecha', 'aventure', 'open world', 'rogue'],
+        '#eb459e' => ['societe', 'plateform', 'platformer', 'sport', 'casse tete'],
+        '#5865f2' => ['strategie', '4x', 'rts', 'gestion', 'simulation', 'construction', 'sandbox', 'survie'],
+    ];
+
+    foreach ($groups as $color => $keywords) {
+        foreach ($keywords as $kw) {
+            if (strpos($norm, $kw) !== false) {
+                return $color;
+            }
+        }
+    }
+
+    $palette = ['#5865f2', '#23a559', '#00a8fc', '#b967ff', '#f0b232', '#eb459e', '#1abc9c', '#e67e22'];
+    return $palette[abs(crc32($norm)) % count($palette)];
+}
+
+/**
  * Normalise le nom d'un tag (espaces nettoyés, max 40 caractères).
  */
 function normalize_tag_name(string $raw): string
@@ -723,9 +894,40 @@ function get_all_tags(PDO $pdo): array
     $rows = $pdo->query('SELECT id, name FROM tags ORDER BY name ASC')->fetchAll();
     $result = [];
     foreach ($rows as $row) {
+        $name = (string) $row['name'];
         $result[] = [
-            'id'   => (int) $row['id'],
-            'name' => (string) $row['name'],
+            'id'              => (int) $row['id'],
+            'name'            => $name,
+            'color'           => tag_role_color($name),
+            'is_player_limit' => tag_is_player_limit($name),
+        ];
+    }
+    return $result;
+}
+
+/**
+ * Retourne tous les tags avec le nombre de jeux qui les utilisent.
+ *
+ * @return array<int, array{id:int, name:string, color:string, is_player_limit:bool, usage_count:int}>
+ */
+function get_all_tags_with_usage(PDO $pdo): array
+{
+    $rows = $pdo->query(
+        'SELECT t.id, t.name, COUNT(gt.game_id) AS usage_count
+         FROM tags t
+         LEFT JOIN game_tags gt ON gt.tag_id = t.id
+         GROUP BY t.id, t.name
+         ORDER BY t.name ASC'
+    )->fetchAll();
+    $result = [];
+    foreach ($rows as $row) {
+        $name = (string) $row['name'];
+        $result[] = [
+            'id'              => (int) $row['id'],
+            'name'            => $name,
+            'color'           => tag_role_color($name),
+            'is_player_limit' => tag_is_player_limit($name),
+            'usage_count'     => (int) $row['usage_count'],
         ];
     }
     return $result;
@@ -896,15 +1098,227 @@ function render_game_tags_html(int $gameId, array $tags): string
 
     foreach ($tags as $t) {
         $tid = (int) $t['id'];
+        $tName = (string) $t['name'];
         $ids[] = $tid;
-        $html .= '<span class="tag-pill">';
-        $html .= '<span class="tag-name">' . e($t['name']) . '</span>';
-        $html .= '<button type="button" class="tag-remove js-remove-game-tag" data-game-id="' . $gameId . '" data-tag-id="' . $tid . '" title="Retirer ce tag" aria-label="Retirer le tag ' . e($t['name']) . '">×</button>';
+        $dotColor = tag_role_color($tName);
+        $limitClass = tag_is_player_limit($tName) ? ' tag-pill-limit' : '';
+        $html .= '<span class="tag-pill' . $limitClass . '" style="--tag-dot:' . e($dotColor) . '">';
+        $html .= '<span class="tag-name">' . e($tName) . '</span>';
+        $html .= '<button type="button" class="tag-remove js-remove-game-tag" data-game-id="' . $gameId . '" data-tag-id="' . $tid . '" title="Retirer ce tag" aria-label="Retirer le tag ' . e($tName) . '">' . discord_svg_icon('x', 11) . '</button>';
         $html .= '</span>';
     }
 
     $html .= '<button type="button" class="tag-add-btn js-open-tag-modal" data-game-id="' . $gameId . '" data-tag-ids="' . e(implode(',', $ids)) . '">+ Tag</button>';
     return $html;
+}
+
+/**
+ * Calcule les totaux de consensus (intéressés / moyennement / pas intéressés) pour une carte.
+ *
+ * @return array{yes:int, maybe:int, no:int, total:int}
+ */
+function compute_consensus_counts(array $votersData): array
+{
+    $yes = count($votersData['interested'] ?? []);
+    $maybe = count($votersData['maybe'] ?? []);
+    $no = count($votersData['not_interested'] ?? []);
+    return [
+        'yes'   => $yes,
+        'maybe' => $maybe,
+        'no'    => $no,
+        'total' => $yes + $maybe + $no,
+    ];
+}
+
+/**
+ * Génère le HTML de la mini barre de consensus façon Discord Polls.
+ */
+function render_consensus_bar_html(array $votersData): string
+{
+    $c = compute_consensus_counts($votersData);
+    $total = $c['total'];
+    $yesPct = $total > 0 ? round(($c['yes'] / $total) * 100, 2) : 0;
+    $maybePct = $total > 0 ? round(($c['maybe'] / $total) * 100, 2) : 0;
+    $noPct = $total > 0 ? max(0, round(100 - $yesPct - $maybePct, 2)) : 0;
+
+    $tip = $total > 0
+        ? ($c['yes'] . ' 👍 · ' . $c['maybe'] . ' 🤔 · ' . $c['no'] . ' 👎')
+        : 'Aucun avis exprimé pour le moment';
+
+    ob_start();
+    ?>
+    <div class="game-consensus-wrap<?= $total === 0 ? ' is-empty' : '' ?>"
+         data-consensus-bar
+         data-yes="<?= $c['yes'] ?>"
+         data-maybe="<?= $c['maybe'] ?>"
+         data-no="<?= $c['no'] ?>"
+         data-tooltip="<?= e($tip) ?>">
+        <div class="game-consensus-bar" aria-hidden="true">
+            <span class="consensus-seg consensus-yes" style="width:<?= $yesPct ?>%"></span>
+            <span class="consensus-seg consensus-maybe" style="width:<?= $maybePct ?>%"></span>
+            <span class="consensus-seg consensus-no" style="width:<?= $noPct ?>%"></span>
+        </div>
+        <span class="game-consensus-counts">
+            <?php if ($total > 0): ?>
+                <span class="consensus-count-yes"><?= $c['yes'] ?>👍</span>
+                <?php if ($c['maybe'] > 0): ?><span class="consensus-count-maybe"><?= $c['maybe'] ?>🤔</span><?php endif; ?>
+                <?php if ($c['no'] > 0): ?><span class="consensus-count-no"><?= $c['no'] ?>👎</span><?php endif; ?>
+            <?php else: ?>
+                <span class="consensus-count-empty">0 vote</span>
+            <?php endif; ?>
+        </span>
+    </div>
+    <?php
+    return trim((string) ob_get_clean());
+}
+
+/**
+ * Génère le HTML complet d'une ligne de jeu (3 colonnes : votants | fiche | vote).
+ */
+function render_game_row_html(array $game, array $votersData, array $myVote, array $gameTags): string
+{
+    $gid = (int) $game['id'];
+    $myInterested = $myVote['interested'] ?? null;
+    $myOwned = (int) ($myVote['owned'] ?? 0);
+    $imgSrc = is_safe_image_src($game['image_url'] ?? null, 'games') ? (string) $game['image_url'] : '';
+    $gameTagIdsStr = implode(',', array_map(static function ($t) {
+        return (int) $t['id'];
+    }, $gameTags));
+    $totalVotesCount = count($votersData['interested'] ?? [])
+        + count($votersData['maybe'] ?? [])
+        + count($votersData['not_interested'] ?? [])
+        + count($votersData['owned_only'] ?? []);
+
+    ob_start();
+    ?>
+    <article class="game-row"
+             id="game-<?= $gid ?>"
+             data-game-id="<?= $gid ?>"
+             data-price="<?= e(number_format((float) $game['price'], 2, '.', '')) ?>">
+        <!-- Gauche : Qui dans le groupe a déjà voté -->
+        <aside class="voters-panel" data-voters-panel="<?= $gid ?>">
+            <div class="panel-mini-title">Votes du groupe</div>
+            <div class="voters-content">
+                <?= render_voters_html($votersData) ?>
+            </div>
+            <?= render_consensus_bar_html($votersData) ?>
+        </aside>
+
+        <!-- Centre : Carte du jeu -->
+        <div class="game-card">
+            <div class="game-cover">
+                <?php if ($imgSrc !== ''): ?>
+                    <img src="<?= e($imgSrc) ?>" alt="<?= e($game['title']) ?>" loading="lazy" class="game-cover-img">
+                <?php else: ?>
+                    <div class="game-cover-placeholder"><?= discord_svg_icon('gamepad', 22) ?><span>Aucune image</span></div>
+                <?php endif; ?>
+            </div>
+
+            <div class="game-body">
+                <div class="game-head">
+                    <h2 class="game-title"><?= e($game['title']) ?></h2>
+                    <div class="game-head-meta">
+                        <span class="price-pill <?= (float) $game['price'] <= 0 ? 'price-free' : '' ?>"><?= e(format_price($game['price'])) ?></span>
+                        <button
+                            type="button"
+                            class="btn-icon js-edit-game"
+                            data-tooltip="Modifier ce jeu"
+                            aria-label="Modifier <?= e($game['title']) ?>"
+                            data-game-id="<?= $gid ?>"
+                            data-title="<?= e($game['title']) ?>"
+                            data-description="<?= e($game['description']) ?>"
+                            data-price="<?= e(number_format((float) $game['price'], 2, '.', '')) ?>"
+                            data-image-url="<?= e((string) ($game['image_url'] ?? '')) ?>"
+                            data-store-url="<?= e((string) ($game['store_url'] ?? '')) ?>"
+                            data-tag-ids="<?= e($gameTagIdsStr) ?>"
+                        ><?= discord_svg_icon('edit', 15) ?></button>
+                        <button
+                            type="button"
+                            class="btn-icon btn-icon-danger js-delete-game"
+                            data-tooltip="Supprimer ce jeu"
+                            aria-label="Supprimer <?= e($game['title']) ?>"
+                            data-game-id="<?= $gid ?>"
+                            data-title="<?= e($game['title']) ?>"
+                            data-votes-count="<?= $totalVotesCount ?>"
+                        ><?= discord_svg_icon('trash', 15) ?></button>
+                    </div>
+                </div>
+                <p class="game-desc"><?= nl2br(e($game['description'])) ?></p>
+                <div class="game-tags" data-game-tags="<?= $gid ?>">
+                    <?= render_game_tags_html($gid, $gameTags) ?>
+                </div>
+                <div class="game-links">
+                    <?php if (is_safe_external_url($game['store_url'] ?? null)): ?>
+                        <a class="game-store-link" href="<?= e($game['store_url']) ?>" target="_blank" rel="noopener noreferrer"><?= e(game_link_label($game['store_url'])) ?></a>
+                    <?php endif; ?>
+                </div>
+            </div>
+        </div>
+
+        <!-- Droite : Interface pour voter -->
+        <div class="vote-controls"
+             data-game-id="<?= $gid ?>"
+             data-interested="<?= $myInterested === null ? '' : (string) $myInterested ?>"
+             data-owned="<?= (string) $myOwned ?>">
+            <div class="panel-mini-title">Ton vote</div>
+
+            <div class="vote-interest-row">
+                <span class="vote-pill-indicator" aria-hidden="true"></span>
+                <button type="button"
+                        class="vote-btn vote-btn-yes <?= $myInterested === 1 ? 'is-active' : '' ?>"
+                        data-vote-interest="1"
+                        data-tooltip="Intéressé"
+                        aria-label="Intéressé"
+                        aria-pressed="<?= $myInterested === 1 ? 'true' : 'false' ?>">
+                    <span class="vote-emoji" aria-hidden="true">👍</span>
+                    <span class="vote-label">Intéressé</span>
+                </button>
+
+                <button type="button"
+                        class="vote-btn vote-btn-maybe <?= $myInterested === 2 ? 'is-active' : '' ?>"
+                        data-vote-interest="2"
+                        data-tooltip="Moyennement intéressé"
+                        aria-label="Moyennement intéressé"
+                        aria-pressed="<?= $myInterested === 2 ? 'true' : 'false' ?>">
+                    <span class="vote-emoji" aria-hidden="true">🤔</span>
+                    <span class="vote-label">Moyennement intéressé</span>
+                </button>
+
+                <button type="button"
+                        class="vote-btn vote-btn-no <?= $myInterested === 0 ? 'is-active' : '' ?>"
+                        data-vote-interest="0"
+                        data-tooltip="Pas intéressé"
+                        aria-label="Pas intéressé"
+                        aria-pressed="<?= $myInterested === 0 ? 'true' : 'false' ?>">
+                    <span class="vote-emoji" aria-hidden="true">👎</span>
+                    <span class="vote-label">Pas intéressé</span>
+                </button>
+            </div>
+
+            <div class="vote-owned-row">
+                <span class="vote-pill-indicator" aria-hidden="true"></span>
+                <button type="button"
+                        class="vote-btn vote-btn-owned <?= $myOwned === 1 ? 'is-active' : '' ?>"
+                        data-vote-owned="1"
+                        aria-pressed="<?= $myOwned === 1 ? 'true' : 'false' ?>">
+                    <span class="vote-svg-icon" aria-hidden="true"><?= discord_svg_icon($myOwned === 1 ? 'check-circle' : 'circle', 15) ?></span>
+                    <span class="vote-owned-label">J'ai le jeu</span>
+                </button>
+
+                <button type="button"
+                        class="vote-btn vote-btn-family <?= $myOwned === 2 ? 'is-active' : '' ?>"
+                        data-vote-owned="2"
+                        aria-pressed="<?= $myOwned === 2 ? 'true' : 'false' ?>">
+                    <span class="vote-svg-icon" aria-hidden="true"><?= discord_svg_icon($myOwned === 2 ? 'check-circle' : 'users', 15) ?></span>
+                    <span class="vote-owned-label">Famille Steam</span>
+                </button>
+            </div>
+
+            <div class="vote-status" aria-live="polite"></div>
+        </div>
+    </article>
+    <?php
+    return trim((string) ob_get_clean());
 }
 
 /**
@@ -1073,3 +1487,5 @@ function filter_visible_games_for_user(array $games, array $rules, int $userId):
     }
     return $visible;
 }
+
+require_once __DIR__ . '/rules.php';

@@ -5,8 +5,11 @@
 
 require_once __DIR__ . '/secret.php';
 require_once __DIR__ . '/includes/helpers.php';
+require_once __DIR__ . '/includes/data.php';
+require_once __DIR__ . '/includes/steam.php';
 
 start_app_session();
+send_security_headers();
 header('Content-Type: application/json; charset=utf-8');
 
 function json_response(array $payload, int $status = 200): void
@@ -84,8 +87,10 @@ try {
     json_response([
         'ok'          => true,
         'game_id'     => $gameId,
+        'user_id'     => $userId,
         'interested'  => $interested,
         'owned'       => $owned,
+        'consensus'   => compute_consensus_counts($votersData),
         'voters_html' => render_voters_html($votersData),
     ]);
 }
@@ -106,7 +111,11 @@ if ($action === 'update_avatar') {
 
         json_response([
             'ok'          => true,
+            'user_id'     => $userId,
+            'pseudo'      => $user['pseudo'],
             'avatar'      => null,
+            'initials'    => avatar_initials((string) $user['pseudo']),
+            'color'       => avatar_color((string) $user['pseudo']),
             'avatar_html' => render_avatar_html(null, $user['pseudo'], 'avatar-sm'),
         ]);
     }
@@ -132,7 +141,11 @@ if ($action === 'update_avatar') {
 
     json_response([
         'ok'          => true,
+        'user_id'     => $userId,
+        'pseudo'      => $user['pseudo'],
         'avatar'      => $upload['path'],
+        'initials'    => avatar_initials((string) $user['pseudo']),
+        'color'       => avatar_color((string) $user['pseudo']),
         'avatar_html' => render_avatar_html($upload['path'], $user['pseudo'], 'avatar-sm'),
     ]);
 }
@@ -167,9 +180,22 @@ if ($action === 'update_pseudo') {
         throw $e;
     }
 
+    $avatarSrc = null;
+    if (is_safe_image_src($user['avatar'], 'avatars')) {
+        $src = trim((string) $user['avatar']);
+        $isLocal = strpos($src, 'uploads/') === 0;
+        if (!$isLocal || is_file(APP_ROOT . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $src))) {
+            $avatarSrc = $src;
+        }
+    }
+
     json_response([
         'ok'          => true,
+        'user_id'     => $userId,
         'pseudo'      => $pseudo,
+        'avatar'      => $avatarSrc,
+        'initials'    => avatar_initials($pseudo),
+        'color'       => avatar_color($pseudo),
         'avatar_html' => render_avatar_html($user['avatar'], $pseudo, 'avatar-sm'),
     ]);
 }
@@ -179,7 +205,7 @@ if ($action === 'list_tags') {
 
     $payload = [
         'ok'       => true,
-        'all_tags' => get_all_tags($pdo),
+        'all_tags' => get_all_tags_with_usage($pdo),
     ];
 
     $gameId = isset($_POST['game_id']) ? (int) $_POST['game_id'] : 0;
@@ -205,7 +231,7 @@ if ($action === 'create_tag') {
     $payload = [
         'ok'       => true,
         'tag'      => $tag,
-        'all_tags' => get_all_tags($pdo),
+        'all_tags' => get_all_tags_with_usage($pdo),
     ];
 
     $gameId = isset($_POST['game_id']) ? (int) $_POST['game_id'] : 0;
@@ -287,7 +313,132 @@ if ($action === 'delete_tag') {
     json_response([
         'ok'       => true,
         'tag_id'   => $tagId,
-        'all_tags' => get_all_tags($pdo),
+        'all_tags' => get_all_tags_with_usage($pdo),
+    ]);
+}
+
+if ($action === 'add_game') {
+    ensure_schema($pdo);
+
+    $title = trim((string) ($_POST['title'] ?? ''));
+    $description = trim((string) ($_POST['description'] ?? ''));
+    $rawPrice = str_replace(',', '.', trim((string) ($_POST['price'] ?? '0')));
+    $price = ($rawPrice === '') ? 0.0 : (is_numeric($rawPrice) ? max(0.0, round((float) $rawPrice, 2)) : -1);
+
+    $titleLen = utf8_strlen($title);
+    if ($titleLen < 1 || $titleLen > 120) {
+        json_response(['ok' => false, 'error' => 'Le titre du jeu doit contenir entre 1 et 120 caractères.'], 400);
+    }
+    if ($description === '') {
+        json_response(['ok' => false, 'error' => 'Merci d\'ajouter une courte description du jeu.'], 400);
+    }
+    if ($price < 0 || $price > 9999.99) {
+        json_response(['ok' => false, 'error' => 'Le prix indiqué est invalide.'], 400);
+    }
+
+    $imageUrl = null;
+    $uploadedGamePath = null;
+    if (!empty($_FILES['image_file']) && ($_FILES['image_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+        $upload = compress_and_save_image($_FILES['image_file'], 'games', 920, 430, false, 80);
+        if (!$upload['ok']) {
+            json_response(['ok' => false, 'error' => $upload['error']], 400);
+        }
+        $uploadedGamePath = $upload['path'];
+        $imageUrl = $upload['path'];
+    } else {
+        $postedUrl = trim((string) ($_POST['image_url'] ?? ''));
+        if ($postedUrl !== '') {
+            if (strlen($postedUrl) > 500) {
+                json_response(['ok' => false, 'error' => 'L\'URL de l\'image est trop longue (500 caractères max).'], 400);
+            }
+            if (!is_safe_image_src($postedUrl, 'external')) {
+                json_response(['ok' => false, 'error' => 'L\'URL de l\'image doit commencer par http:// ou https://.'], 400);
+            }
+            $imageUrl = $postedUrl;
+        }
+    }
+
+    $storeUrl = null;
+    $postedStoreUrl = trim((string) ($_POST['store_url'] ?? ''));
+    if ($postedStoreUrl !== '') {
+        if (strlen($postedStoreUrl) > 500) {
+            if ($uploadedGamePath !== null) {
+                delete_local_upload($uploadedGamePath, 'games');
+            }
+            json_response(['ok' => false, 'error' => 'Le lien du jeu est trop long (500 caractères max).'], 400);
+        }
+        if (!is_safe_external_url($postedStoreUrl)) {
+            if ($uploadedGamePath !== null) {
+                delete_local_upload($uploadedGamePath, 'games');
+            }
+            json_response(['ok' => false, 'error' => 'Le lien du jeu doit commencer par http:// ou https://.'], 400);
+        }
+        $storeUrl = $postedStoreUrl;
+    }
+
+    try {
+        $ins = $pdo->prepare(
+            'INSERT INTO games (title, description, price, image_url, store_url, added_by)
+             VALUES (:title, :description, :price, :image_url, :store_url, :added_by)'
+        );
+        $ins->execute([
+            ':title'       => $title,
+            ':description' => $description,
+            ':price'       => $price,
+            ':image_url'   => $imageUrl,
+            ':store_url'   => $storeUrl,
+            ':added_by'    => $userId,
+        ]);
+
+        $newGameId = (int) $pdo->lastInsertId();
+        $submittedTagIds = isset($_POST['tag_ids']) && is_array($_POST['tag_ids']) ? $_POST['tag_ids'] : [];
+        $newTagsCsv = trim((string) ($_POST['new_tags'] ?? ''));
+        if ($newTagsCsv !== '') {
+            $submittedTagIds = array_merge($submittedTagIds, create_tags_from_csv($pdo, $newTagsCsv));
+        }
+        if (!empty($submittedTagIds)) {
+            sync_game_tags($pdo, $newGameId, $submittedTagIds);
+        }
+    } catch (Throwable $e) {
+        if ($uploadedGamePath !== null) {
+            delete_local_upload($uploadedGamePath, 'games');
+        }
+        throw $e;
+    }
+
+    $gameTags = get_game_tags($pdo, $newGameId);
+    $votersData = ['interested' => [], 'maybe' => [], 'not_interested' => [], 'owned_only' => []];
+    $myVote = ['interested' => null, 'owned' => 0];
+    $newGameRow = [
+        'id'          => $newGameId,
+        'title'       => $title,
+        'description' => $description,
+        'price'       => $price,
+        'image_url'   => $imageUrl,
+        'store_url'   => $storeUrl,
+    ];
+
+    $activeRules = get_all_rules($pdo, true);
+    $allGames = $pdo->query('SELECT id, title FROM games')->fetchAll();
+    $visibleCount = count(filter_visible_games_for_user($allGames, $activeRules, $userId));
+
+    json_response([
+        'ok'          => true,
+        'game_id'     => $newGameId,
+        'games_count' => $visibleCount,
+        'all_tags'    => get_all_tags_with_usage($pdo),
+        'row_html'    => render_game_row_html($newGameRow, $votersData, $myVote, $gameTags),
+        'game'        => [
+            'id'              => $newGameId,
+            'title'           => $title,
+            'description'     => $description,
+            'price'           => number_format($price, 2, '.', ''),
+            'price_formatted' => format_price($price),
+            'image_url'       => $imageUrl,
+            'store_url'       => $storeUrl,
+            'store_label'     => $storeUrl ? game_link_label($storeUrl) : '',
+            'tags'            => $gameTags,
+        ],
     ]);
 }
 
@@ -326,6 +477,7 @@ if ($action === 'edit_game') {
     $uploadedNewPath = null;
     $oldImageToDelete = null;
     $removeImage = !empty($_POST['remove_image']) && (string) $_POST['remove_image'] === '1';
+    $keepExistingImage = !empty($_POST['keep_existing_image']) && (string) $_POST['keep_existing_image'] === '1';
 
     if (!empty($_FILES['image_file']) && ($_FILES['image_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
         $upload = compress_and_save_image($_FILES['image_file'], 'games', 920, 430, false, 80);
@@ -341,8 +493,12 @@ if ($action === 'edit_game') {
     } elseif (array_key_exists('image_url', $_POST)) {
         $postedUrl = trim((string) $_POST['image_url']);
         if ($postedUrl === '') {
-            $oldImageToDelete = $game['image_url'];
-            $newImageUrl = null;
+            if ($keepExistingImage && $game['image_url'] !== null && strpos((string) $game['image_url'], 'uploads/games/') === 0) {
+                $newImageUrl = $game['image_url'];
+            } else {
+                $oldImageToDelete = $game['image_url'];
+                $newImageUrl = null;
+            }
         } elseif ($postedUrl !== (string) $game['image_url']) {
             if (strlen($postedUrl) > 500) {
                 json_response(['ok' => false, 'error' => 'URL d\'image trop longue (500 caractères max).'], 400);
@@ -413,7 +569,7 @@ if ($action === 'edit_game') {
 
     json_response([
         'ok'       => true,
-        'all_tags' => get_all_tags($pdo),
+        'all_tags' => get_all_tags_with_usage($pdo),
         'game'     => [
             'id'              => $gameId,
             'title'           => $title,
@@ -501,6 +657,59 @@ if ($action === 'admin_delete_rule') {
     json_response([
         'ok'      => true,
         'rule_id' => $ruleId,
+    ]);
+}
+
+if ($action === 'steam_lookup') {
+    ensure_tags_tables($pdo);
+    $query = trim((string) ($_POST['query'] ?? ''));
+    $result = fetch_steam_game_details($query, get_all_tags($pdo));
+    json_response($result, $result['ok'] ? 200 : 400);
+}
+
+if ($action === 'selector_candidates') {
+    json_response(compute_selector_candidates($pdo, $userId, $_POST));
+}
+
+if ($action === 'ranking_hidden_scope') {
+    $rawIds = $_POST['user_ids'] ?? '';
+    $parts = is_array($rawIds) ? $rawIds : ($rawIds !== '' ? explode(',', (string) $rawIds) : []);
+    $targetIds = [];
+    foreach ($parts as $p) {
+        $id = (int) $p;
+        if ($id > 0) {
+            $targetIds[] = $id;
+        }
+    }
+    json_response([
+        'ok'              => true,
+        'hidden_game_ids' => compute_hidden_game_ids_for_users($pdo, $targetIds),
+    ]);
+}
+
+if ($action === 'sync_state') {
+    $page = trim((string) ($_POST['page'] ?? ''));
+    $context = load_authenticated_page_context($pdo, $page === 'selecteur');
+    $payload = $context['payload'];
+
+    if ($page === 'index') {
+        ensure_schema($pdo);
+        $allVotes = get_all_votes_grouped($pdo);
+        $votersByGame = [];
+        $consensusByGame = [];
+        foreach ($payload['games'] as $g) {
+            $gid = (int) $g['id'];
+            $vData = $allVotes[$gid] ?? ['interested' => [], 'maybe' => [], 'not_interested' => [], 'owned_only' => []];
+            $votersByGame[$gid] = render_voters_html($vData);
+            $consensusByGame[$gid] = compute_consensus_counts($vData);
+        }
+        $payload['voters_by_game'] = $votersByGame;
+        $payload['consensus_by_game'] = $consensusByGame;
+    }
+
+    json_response([
+        'ok'      => true,
+        'payload' => $payload,
     ]);
 }
 

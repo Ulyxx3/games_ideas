@@ -13,7 +13,7 @@ if (basename($_SERVER['PHP_SELF'] ?? '') === 'data.php') {
  *
  * @return array{currentUser:array, payload:array}
  */
-function load_authenticated_page_context(PDO $pdo): array
+function load_authenticated_page_context(PDO $pdo, bool $withInitialSelector = false): array
 {
     if (empty($_SESSION['site_unlocked']) || empty($_SESSION['user_id'])) {
         header('Location: index.php');
@@ -107,29 +107,28 @@ function load_authenticated_page_context(PDO $pdo): array
         ];
     }
 
-    $rulesPayload = [];
-    foreach ($activeRules as $r) {
-        if (($r['rule_type'] ?? '') === 'hide_and_exclude' && $r['user_id'] !== null && (int) $r['user_id'] === $currentUserId) {
-            continue;
-        }
-        $rulesPayload[] = [
-            'user_id'       => $r['user_id'],
-            'game_id'       => $r['game_id'],
-            'title_pattern' => $r['title_pattern'],
-            'rule_type'     => $r['rule_type'],
-            'weight_value'  => $r['weight_value'],
-        ];
+    $payload = [
+        'currentUserId' => $currentUserId,
+        'users'         => $usersPayload,
+        'tags'          => $tagsPayload,
+        'games'         => $gamesPayload,
+        'votes'         => $votesPayload,
+    ];
+
+    if ($withInitialSelector) {
+        $initialRes = compute_selector_candidates($pdo, $currentUserId, [
+            'vocal_ids'            => [$currentUserId],
+            'mode'                 => 'all_have',
+            'include_family'       => '1',
+            'include_free'         => '1',
+            'include_friends_pass' => '1',
+            'strict_no_dislike'    => '0',
+        ]);
+        $payload['initialCandidates'] = $initialRes['candidates'];
     }
 
     return [
         'currentUser' => $currentUser,
-        'payload'     => [
-            'currentUserId' => $currentUserId,
-            'users'         => $usersPayload,
-            'tags'          => $tagsPayload,
-            'games'         => $gamesPayload,
-            'votes'         => $votesPayload,
-            'rules'         => $rulesPayload,
-        ],
+        'payload'     => $payload,
     ];
 }

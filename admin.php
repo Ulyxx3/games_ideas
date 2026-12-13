@@ -344,29 +344,14 @@ render_app_topbar($currentUser, count($gamesRows), 'admin', $csrf);
                             </div>
 
                             <div class="admin-rule-actions">
-                                <label class="discord-switch" title="Activer ou suspendre cette règle">
-                                    <input type="checkbox"
-                                           class="js-toggle-rule"
-                                           data-rule-id="<?= $rId ?>"<?= $rule['enabled'] ? ' checked' : '' ?>>
-                                    <span class="discord-switch-track" aria-hidden="true">
-                                        <span class="discord-switch-thumb">
-                                            <svg class="switch-icon-off" viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
-                                                <path d="M6 6l8 8M14 6l-8 8"/>
-                                            </svg>
-                                            <svg class="switch-icon-on" viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                                                <path d="M4.5 10.5l3.5 3.5 7.5-8"/>
-                                            </svg>
-                                        </span>
-                                    </span>
-                                    <span class="discord-switch-label"><?= $rule['enabled'] ? 'Active' : 'Inactive' ?></span>
-                                </label>
+                                <?php render_discord_switch('', $rule['enabled'] ? 'Active' : 'Inactive', (bool) $rule['enabled'], 'js-toggle-rule', ['rule-id' => $rId], 'Activer ou suspendre cette règle'); ?>
 
                                 <button type="button"
                                         class="btn-icon btn-icon-danger js-delete-rule"
                                         data-rule-id="<?= $rId ?>"
                                         data-rule-label="<?= e($targetUserText . ' · ' . $targetGameText) ?>"
-                                        title="Supprimer cette règle"
-                                        aria-label="Supprimer cette règle">🗑️</button>
+                                        data-tooltip="Supprimer cette règle"
+                                        aria-label="Supprimer cette règle"><?= discord_svg_icon('trash', 15) ?></button>
                             </div>
                         </article>
                     <?php endforeach; ?>
@@ -378,7 +363,7 @@ render_app_topbar($currentUser, count($gamesRows), 'admin', $csrf);
 <?php render_site_footer(); ?>
 <?php render_shared_modals($currentUser); ?>
 
-    <script src="assets/app.js?v=<?= @filemtime(__DIR__ . '/assets/app.js') ?: 1 ?>"></script>
+    <script src="assets/core.js?v=<?= @filemtime(__DIR__ . '/assets/core.js') ?: 1 ?>"></script>
     <script src="assets/admin.js?v=<?= @filemtime(__DIR__ . '/assets/admin.js') ?: 1 ?>"></script>
 </body>
 </html>

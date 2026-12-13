@@ -85,7 +85,7 @@
 
     document.addEventListener('change', function (ev) {
         var toggleCb = ev.target.closest('.js-toggle-rule');
-        if (!toggleCb || typeof window.postApi !== 'function') {
+        if (!toggleCb || !window.AppCore) {
             return;
         }
         var ruleId = Number(toggleCb.dataset.ruleId || 0);
@@ -103,7 +103,7 @@
         fd.append('rule_id', String(ruleId));
         fd.append('enabled', nextEnabled ? '1' : '0');
 
-        window.postApi(fd).then(function (data) {
+        window.AppCore.postApi(fd).then(function (data) {
             if (!data.ok) {
                 throw new Error(data.error || 'Impossible de modifier cette règle.');
             }
@@ -113,15 +113,16 @@
             if (labelEl) {
                 labelEl.textContent = data.enabled ? 'Active' : 'Inactive';
             }
+            window.AppCore.showToast(data.enabled ? 'Règle activée' : 'Règle suspendue', 'info', 2000);
         }).catch(function (err) {
             toggleCb.checked = !nextEnabled;
-            window.alert(err.message || 'Erreur réseau.');
+            window.AppCore.showToast(err.message || 'Erreur réseau.', 'error');
         });
     });
 
     document.addEventListener('click', function (ev) {
         var delBtn = ev.target.closest('.js-delete-rule');
-        if (!delBtn || typeof window.postApi !== 'function') {
+        if (!delBtn || !window.AppCore) {
             return;
         }
         var ruleId = Number(delBtn.dataset.ruleId || 0);
@@ -130,11 +131,11 @@
             return;
         }
 
-        var confirmFn = typeof window.askConfirm === 'function'
-            ? window.askConfirm
-            : function (msg) { return Promise.resolve(window.confirm(msg)); };
-
-        confirmFn('Voulez-vous vraiment supprimer définitivement la règle « ' + label + ' » ?', 'Oui, supprimer').then(function (confirmed) {
+        window.AppCore.askConfirm(
+            'Voulez-vous vraiment supprimer définitivement la règle « ' + label + ' » ?',
+            'Oui, supprimer',
+            { title: 'Supprimer une règle' }
+        ).then(function (confirmed) {
             if (!confirmed) {
                 return;
             }
@@ -142,17 +143,21 @@
             fd.append('action', 'admin_delete_rule');
             fd.append('rule_id', String(ruleId));
 
-            window.postApi(fd).then(function (data) {
+            window.AppCore.postApi(fd).then(function (data) {
                 if (!data.ok) {
                     throw new Error(data.error || 'Impossible de supprimer cette règle.');
                 }
                 var card = delBtn.closest('.admin-rule-card');
                 if (card) {
-                    card.remove();
+                    var cards = document.querySelectorAll('.admin-rule-card');
+                    window.AppCore.flipAnimate(cards, function () {
+                        card.remove();
+                    }, { duration: 220 });
                 }
                 syncRulesCount();
+                window.AppCore.showToast('Règle supprimée.', 'info', 2200);
             }).catch(function (err) {
-                window.alert(err.message || 'Erreur réseau.');
+                window.AppCore.showToast(err.message || 'Erreur réseau.', 'error');
             });
         });
     });

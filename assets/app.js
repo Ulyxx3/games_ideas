@@ -1,845 +1,21 @@
 (function () {
     'use strict';
 
-    var csrfMeta = document.querySelector('meta[name="csrf-token"]');
-    var csrfToken = csrfMeta ? csrfMeta.getAttribute('content') : '';
-    var prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var Core = window.AppCore;
+    if (!Core) {
+        return;
+    }
+
+    var prefersReducedMotion = Core.prefersReducedMotion;
+    var normalizeSearch = Core.normalizeSearch;
+    var postApi = Core.postApi;
+    var showToast = Core.showToast;
+    var flipAnimate = Core.flipAnimate;
+    var askConfirm = Core.askConfirm;
+    var closeDialogSmooth = Core.closeDialogSmooth;
 
     // -------------------------------------------------------------------------
-    // Indicateur glissant sur la barre de navigation (Discord Phoenix)
-    // -------------------------------------------------------------------------
-    function initNavIndicator() {
-        var navEl = document.querySelector('.topbar-nav');
-        var indicator = navEl ? navEl.querySelector('.nav-indicator') : null;
-        if (!navEl || !indicator) {
-            return;
-        }
-
-        var links = navEl.querySelectorAll('.nav-link');
-        var activeLink = navEl.querySelector('.nav-link.is-active');
-        var NAV_PREV_KEY = 'games_ideas_nav_prev';
-
-        function placeIndicator(linkEl) {
-            if (!linkEl) {
-                return;
-            }
-            indicator.style.transform = 'translate3d(' + linkEl.offsetLeft + 'px, ' + linkEl.offsetTop + 'px, 0)';
-            indicator.style.width = linkEl.offsetWidth + 'px';
-            indicator.style.height = linkEl.offsetHeight + 'px';
-        }
-
-        var prevRect = null;
-        try {
-            var rawPrev = sessionStorage.getItem(NAV_PREV_KEY);
-            sessionStorage.removeItem(NAV_PREV_KEY);
-            if (rawPrev) {
-                var parsed = JSON.parse(rawPrev);
-                if (parsed && typeof parsed.ts === 'number' && (Date.now() - parsed.ts) < 3500) {
-                    prevRect = parsed;
-                }
-            }
-        } catch (err) {
-            prevRect = null;
-        }
-
-        var hasMovedToActive = false;
-
-        if (activeLink) {
-            navEl.classList.add('has-indicator');
-            var differsFromActive = prevRect && (
-                Math.abs(prevRect.left - activeLink.offsetLeft) > 1 ||
-                Math.abs(prevRect.top - activeLink.offsetTop) > 1 ||
-                Math.abs(prevRect.width - activeLink.offsetWidth) > 1
-            );
-            if (differsFromActive && !prefersReducedMotion) {
-                indicator.style.transform = 'translate3d(' + prevRect.left + 'px, ' + prevRect.top + 'px, 0)';
-                indicator.style.width = prevRect.width + 'px';
-                indicator.style.height = prevRect.height + 'px';
-                void indicator.offsetWidth;
-                indicator.classList.add('is-animated');
-                window.requestAnimationFrame(function () {
-                    hasMovedToActive = true;
-                    placeIndicator(activeLink);
-                });
-            } else {
-                hasMovedToActive = true;
-                placeIndicator(activeLink);
-                window.requestAnimationFrame(function () {
-                    indicator.classList.add('is-animated');
-                });
-            }
-        } else {
-            indicator.style.opacity = '0';
-        }
-
-        if (document.fonts && document.fonts.ready && activeLink) {
-            document.fonts.ready.then(function () {
-                if (hasMovedToActive) {
-                    placeIndicator(activeLink);
-                }
-            });
-        }
-
-        links.forEach(function (link) {
-            link.addEventListener('click', function (ev) {
-                if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) {
-                    return;
-                }
-                if (!activeLink || link === activeLink) {
-                    return;
-                }
-                try {
-                    sessionStorage.setItem(NAV_PREV_KEY, JSON.stringify({
-                        left: activeLink.offsetLeft,
-                        top: activeLink.offsetTop,
-                        width: activeLink.offsetWidth,
-                        height: activeLink.offsetHeight,
-                        ts: Date.now()
-                    }));
-                } catch (err) {
-                    // Ignore si sessionStorage bloqué
-                }
-            });
-        });
-
-        window.addEventListener('resize', function () {
-            if (!activeLink) {
-                return;
-            }
-            indicator.classList.remove('is-animated');
-            placeIndicator(activeLink);
-            window.requestAnimationFrame(function () {
-                indicator.classList.add('is-animated');
-            });
-        });
-    }
-
-    initNavIndicator();
-
-    // -------------------------------------------------------------------------
-    // Élastique overscroll mobile (haut/bas) + Pull-to-Refresh animé
-    // -------------------------------------------------------------------------
-    function initMobileOverscroll() {
-        if (!('ontouchstart' in window || (navigator.maxTouchPoints && navigator.maxTouchPoints > 0))) {
-            return;
-        }
-        var targets = [
-            document.querySelector('main'),
-            document.querySelector('.site-footer')
-        ].filter(Boolean);
-        if (!targets.length) {
-            return;
-        }
-
-        var ptrEl = document.createElement('div');
-        ptrEl.className = 'ptr-indicator';
-        ptrEl.setAttribute('aria-hidden', 'true');
-        ptrEl.innerHTML =
-            '<div class="ptr-pill">' +
-            '<span class="ptr-icon">' +
-            '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' +
-            '<path d="M21 12a9 9 0 1 1-2.64-6.36"/>' +
-            '<path d="M21 3v6h-6"/>' +
-            '</svg>' +
-            '</span>' +
-            '<span class="ptr-label">Tirer pour actualiser</span>' +
-            '</div>';
-        document.body.appendChild(ptrEl);
-
-        var ptrIconSvg = ptrEl.querySelector('.ptr-icon svg');
-        var ptrLabel = ptrEl.querySelector('.ptr-label');
-
-        var MAX_PULL_TOP = 110;
-        var MAX_PULL_BOTTOM = 82;
-        var REFRESH_THRESHOLD = 66;
-
-        var startX = 0;
-        var startY = 0;
-        var startTarget = null;
-        var pullMode = null;
-        var anchorY = null;
-        var currentPull = 0;
-        var hasVibratedReady = false;
-        var isRefreshing = false;
-        var snapTimer = null;
-
-        function rubberBand(distance, maxPull) {
-            var sign = distance < 0 ? -1 : 1;
-            return sign * maxPull * (1 - Math.exp(-Math.abs(distance) / (maxPull * 1.9)));
-        }
-
-        function canAncestorScroll(target, direction) {
-            if (!target || typeof target.closest !== 'function') {
-                return false;
-            }
-            if (target.closest('dialog[open], .mobile-drawer, .profile-dropdown, .custom-select-menu, input, textarea, select, canvas')) {
-                return true;
-            }
-            var el = target;
-            while (el && el !== document.body && el !== document.documentElement) {
-                var cs = window.getComputedStyle(el);
-                var oy = cs.overflowY;
-                if ((oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight + 1) {
-                    if (direction === 'down' && el.scrollTop > 0) {
-                        return true;
-                    }
-                    if (direction === 'up' && el.scrollTop + el.clientHeight < el.scrollHeight - 1) {
-                        return true;
-                    }
-                }
-                el = el.parentElement;
-            }
-            return false;
-        }
-
-        function resetPtrVisual() {
-            ptrEl.classList.remove('is-dragging', 'is-ready');
-            ptrEl.style.opacity = '';
-            ptrEl.style.transform = '';
-            if (ptrIconSvg) {
-                ptrIconSvg.style.transform = '';
-            }
-            if (ptrLabel) {
-                ptrLabel.textContent = 'Tirer pour actualiser';
-            }
-        }
-
-        function clearTargetTransforms() {
-            targets.forEach(function (el) {
-                el.classList.remove('is-rubber-snapping');
-                el.style.transform = '';
-            });
-        }
-
-        window.addEventListener('touchstart', function (ev) {
-            if (isRefreshing) {
-                return;
-            }
-            if (window.innerWidth > 960 || document.body.classList.contains('drawer-open') || document.querySelector('dialog[open]') || ev.touches.length !== 1) {
-                startTarget = null;
-                pullMode = null;
-                anchorY = null;
-                return;
-            }
-            if (snapTimer) {
-                clearTimeout(snapTimer);
-                snapTimer = null;
-                clearTargetTransforms();
-            }
-            startX = ev.touches[0].clientX;
-            startY = ev.touches[0].clientY;
-            startTarget = ev.target;
-            pullMode = null;
-            anchorY = null;
-            currentPull = 0;
-            hasVibratedReady = false;
-
-            var topbar = document.querySelector('.topbar');
-            var ptrTop = topbar ? Math.max(0, Math.round(topbar.getBoundingClientRect().bottom)) : 10;
-            ptrEl.style.setProperty('--ptr-top', ptrTop + 'px');
-        }, { passive: true });
-
-        window.addEventListener('touchmove', function (ev) {
-            if (isRefreshing || !startTarget || ev.touches.length !== 1) {
-                return;
-            }
-            if (window.innerWidth > 960 || document.body.classList.contains('drawer-open') || document.querySelector('dialog[open]')) {
-                return;
-            }
-
-            var touch = ev.touches[0];
-            var dx = touch.clientX - startX;
-            var dy = touch.clientY - startY;
-
-            if (!pullMode) {
-                if (Math.abs(dy) <= 8 || Math.abs(dy) <= Math.abs(dx) * 1.15) {
-                    return;
-                }
-                var atTop = window.scrollY <= 1;
-                var atBottom = (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2);
-                if (atTop && dy > 0 && !canAncestorScroll(startTarget, 'down')) {
-                    pullMode = 'top';
-                    anchorY = touch.clientY;
-                } else if (atBottom && dy < 0 && !canAncestorScroll(startTarget, 'up')) {
-                    pullMode = 'bottom';
-                    anchorY = touch.clientY;
-                } else {
-                    startTarget = null;
-                    return;
-                }
-            }
-
-            var rawDelta = touch.clientY - anchorY;
-            if ((pullMode === 'top' && rawDelta <= 0) || (pullMode === 'bottom' && rawDelta >= 0)) {
-                pullMode = null;
-                currentPull = 0;
-                hasVibratedReady = false;
-                clearTargetTransforms();
-                resetPtrVisual();
-                return;
-            }
-
-            if (ev.cancelable) {
-                ev.preventDefault();
-            }
-
-            currentPull = rubberBand(rawDelta, pullMode === 'top' ? MAX_PULL_TOP : MAX_PULL_BOTTOM);
-            targets.forEach(function (el) {
-                el.classList.remove('is-rubber-snapping');
-                el.style.transform = 'translate3d(0, ' + currentPull.toFixed(1) + 'px, 0)';
-            });
-
-            if (pullMode === 'top') {
-                var progress = Math.min(1, currentPull / REFRESH_THRESHOLD);
-                var ready = currentPull >= REFRESH_THRESHOLD;
-                ptrEl.classList.add('is-dragging');
-                ptrEl.classList.toggle('is-ready', ready);
-                ptrEl.style.opacity = String(Math.min(1, currentPull / 38));
-                var ptrY = Math.max(-36, Math.min(14, currentPull - 46));
-                var scale = 0.85 + 0.15 * progress;
-                ptrEl.style.transform = 'translate3d(-50%, ' + ptrY.toFixed(1) + 'px, 0) scale(' + scale.toFixed(3) + ')';
-                if (ptrIconSvg) {
-                    ptrIconSvg.style.transform = 'rotate(' + (progress * 200).toFixed(1) + 'deg)';
-                }
-                if (ptrLabel) {
-                    ptrLabel.textContent = ready ? 'Relâcher pour actualiser' : 'Tirer pour actualiser';
-                }
-                if (ready && !hasVibratedReady) {
-                    hasVibratedReady = true;
-                    if (navigator.vibrate) {
-                        try {
-                            navigator.vibrate(10);
-                        } catch (err) {
-                            // Ignore si vibration refusée
-                        }
-                    }
-                }
-            }
-        }, { passive: false });
-
-        function endTouchPull() {
-            if (isRefreshing) {
-                return;
-            }
-            var mode = pullMode;
-            var pulled = currentPull;
-            startTarget = null;
-            pullMode = null;
-            anchorY = null;
-            currentPull = 0;
-            hasVibratedReady = false;
-
-            if (mode === 'top' && pulled >= REFRESH_THRESHOLD) {
-                isRefreshing = true;
-                ptrEl.classList.remove('is-dragging', 'is-ready');
-                ptrEl.classList.add('is-refreshing');
-                ptrEl.style.opacity = '';
-                ptrEl.style.transform = '';
-                if (ptrIconSvg) {
-                    ptrIconSvg.style.transform = '';
-                }
-                if (ptrLabel) {
-                    ptrLabel.textContent = 'Actualisation…';
-                }
-                targets.forEach(function (el) {
-                    el.classList.add('is-rubber-snapping');
-                    el.style.transform = 'translate3d(0, 56px, 0)';
-                });
-                setTimeout(function () {
-                    window.location.reload();
-                }, 360);
-                return;
-            }
-
-            if (pulled !== 0) {
-                resetPtrVisual();
-                targets.forEach(function (el) {
-                    el.classList.add('is-rubber-snapping');
-                    el.style.transform = 'translate3d(0, 0, 0)';
-                });
-                snapTimer = setTimeout(function () {
-                    snapTimer = null;
-                    clearTargetTransforms();
-                }, 400);
-            }
-        }
-
-        window.addEventListener('touchend', endTouchPull, { passive: true });
-        window.addEventListener('touchcancel', endTouchPull, { passive: true });
-    }
-
-    initMobileOverscroll();
-
-    // -------------------------------------------------------------------------
-    // Thème Clair / Sombre (icônes SVG Discord)
-    // -------------------------------------------------------------------------
-    var themeBtn = document.getElementById('themeToggle');
-    var SUN_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
-    var MOON_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
-
-    function syncThemeButton() {
-        if (!themeBtn) {
-            return;
-        }
-        var current = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
-        var icon = themeBtn.querySelector('.theme-icon');
-        var label = themeBtn.querySelector('.theme-label');
-        var inDropdown = themeBtn.classList.contains('discord-menu-item');
-        if (icon) {
-            icon.innerHTML = current === 'dark' ? SUN_SVG : MOON_SVG;
-        }
-        if (label) {
-            if (inDropdown) {
-                label.textContent = current === 'dark' ? 'Thème clair' : 'Thème sombre';
-            } else {
-                label.textContent = current === 'dark' ? 'Clair' : 'Sombre';
-            }
-        }
-    }
-
-    syncThemeButton();
-
-    if (themeBtn) {
-        themeBtn.addEventListener('click', function () {
-            var next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-            document.documentElement.dataset.theme = next;
-            try {
-                localStorage.setItem('theme', next);
-            } catch (err) {
-                // Ignore si localStorage bloqué
-            }
-            syncThemeButton();
-        });
-    }
-
-    // -------------------------------------------------------------------------
-    // Dropdown Profil Discord & Tiroir mobile (menu burger)
-    // -------------------------------------------------------------------------
-    var profileMenuTrigger = document.getElementById('profileMenuTrigger');
-    var profileDropdown = document.getElementById('profileDropdown');
-    var mobileMenuBtn = document.getElementById('mobileMenuBtn');
-    var mobileDrawer = document.getElementById('mobileDrawer');
-    var mobileDrawerBackdrop = document.getElementById('mobileDrawerBackdrop');
-    var closeMobileDrawerBtn = document.getElementById('closeMobileDrawer');
-
-    function closeProfileDropdown() {
-        if (!profileMenuTrigger || !profileDropdown) {
-            return;
-        }
-        profileDropdown.hidden = true;
-        profileMenuTrigger.setAttribute('aria-expanded', 'false');
-    }
-
-    function openProfileDropdown() {
-        if (!profileMenuTrigger || !profileDropdown) {
-            return;
-        }
-        closeAllDiscordSelects(null);
-        closeMobileDrawer();
-        profileDropdown.hidden = false;
-        profileMenuTrigger.setAttribute('aria-expanded', 'true');
-    }
-
-    if (profileMenuTrigger && profileDropdown) {
-        profileMenuTrigger.addEventListener('click', function (ev) {
-            ev.stopPropagation();
-            if (profileDropdown.hidden) {
-                openProfileDropdown();
-            } else {
-                closeProfileDropdown();
-            }
-        });
-        profileDropdown.addEventListener('click', function (ev) {
-            ev.stopPropagation();
-        });
-    }
-
-    function openMobileDrawer() {
-        if (!mobileDrawer || !mobileDrawerBackdrop || !mobileMenuBtn) {
-            return;
-        }
-        closeProfileDropdown();
-        closeAllDiscordSelects(null);
-        mobileDrawerBackdrop.hidden = false;
-        mobileDrawer.classList.add('is-open');
-        mobileDrawer.setAttribute('aria-hidden', 'false');
-        mobileMenuBtn.setAttribute('aria-expanded', 'true');
-        document.body.classList.add('drawer-open');
-    }
-
-    function closeMobileDrawer() {
-        if (!mobileDrawer || !mobileDrawerBackdrop || !mobileMenuBtn) {
-            return;
-        }
-        mobileDrawer.classList.remove('is-open');
-        mobileDrawer.setAttribute('aria-hidden', 'true');
-        mobileDrawerBackdrop.hidden = true;
-        mobileMenuBtn.setAttribute('aria-expanded', 'false');
-        document.body.classList.remove('drawer-open');
-    }
-
-    if (mobileMenuBtn && mobileDrawer) {
-        mobileMenuBtn.addEventListener('click', function (ev) {
-            ev.stopPropagation();
-            if (mobileDrawer.classList.contains('is-open')) {
-                closeMobileDrawer();
-            } else {
-                openMobileDrawer();
-            }
-        });
-    }
-    if (closeMobileDrawerBtn) {
-        closeMobileDrawerBtn.addEventListener('click', closeMobileDrawer);
-    }
-    if (mobileDrawerBackdrop) {
-        mobileDrawerBackdrop.addEventListener('click', closeMobileDrawer);
-    }
-    window.addEventListener('resize', function () {
-        if (window.innerWidth > 860 && mobileDrawer && mobileDrawer.classList.contains('is-open')) {
-            closeMobileDrawer();
-        }
-    });
-
-    // -------------------------------------------------------------------------
-    // Selects personnalisés façon Discord (data-discord-select)
-    // -------------------------------------------------------------------------
-    var discordSelectSyncers = [];
-
-    function closeAllDiscordSelects(exceptContainer) {
-        document.querySelectorAll('.discord-select.is-open').forEach(function (box) {
-            if (exceptContainer && box === exceptContainer) {
-                return;
-            }
-            box.classList.remove('is-open');
-            var trig = box.querySelector('.discord-select-trigger');
-            var menu = box.querySelector('.discord-select-menu');
-            if (trig) {
-                trig.setAttribute('aria-expanded', 'false');
-            }
-            if (menu) {
-                menu.hidden = true;
-            }
-        });
-    }
-
-    function initDiscordSelects() {
-        var CHEVRON_SVG = '<svg class="discord-select-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
-        var CHECK_SVG = '<span class="discord-select-check" aria-hidden="true"><svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg></span>';
-
-        document.querySelectorAll('select[data-discord-select]').forEach(function (selectEl) {
-            if (selectEl.dataset.discordSelectBound) {
-                return;
-            }
-            selectEl.dataset.discordSelectBound = '1';
-
-            var wrap = document.createElement('div');
-            wrap.className = 'discord-select';
-
-            selectEl.parentNode.insertBefore(wrap, selectEl);
-            wrap.appendChild(selectEl);
-            selectEl.classList.add('discord-select-native');
-            selectEl.tabIndex = -1;
-            selectEl.setAttribute('aria-hidden', 'true');
-
-            var trigger = document.createElement('button');
-            trigger.type = 'button';
-            trigger.className = 'discord-select-trigger';
-            trigger.setAttribute('aria-haspopup', 'listbox');
-            trigger.setAttribute('aria-expanded', 'false');
-
-            var valueSpan = document.createElement('span');
-            valueSpan.className = 'discord-select-value';
-            trigger.appendChild(valueSpan);
-            trigger.insertAdjacentHTML('beforeend', CHEVRON_SVG);
-
-            var menu = document.createElement('div');
-            menu.className = 'discord-select-menu';
-            menu.setAttribute('role', 'listbox');
-            menu.hidden = true;
-
-            var optionButtons = [];
-            Array.prototype.forEach.call(selectEl.options, function (opt) {
-                var optBtn = document.createElement('button');
-                optBtn.type = 'button';
-                optBtn.className = 'discord-select-option';
-                optBtn.setAttribute('role', 'option');
-                optBtn.dataset.value = opt.value;
-
-                var lblSpan = document.createElement('span');
-                lblSpan.className = 'discord-select-option-label';
-                lblSpan.textContent = opt.textContent;
-                optBtn.appendChild(lblSpan);
-                optBtn.insertAdjacentHTML('beforeend', CHECK_SVG);
-
-                optBtn.addEventListener('click', function (ev) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    var changed = selectEl.value !== opt.value;
-                    selectEl.value = opt.value;
-                    syncThisSelect();
-                    closeAllDiscordSelects(null);
-                    trigger.focus();
-                    if (changed) {
-                        selectEl.dispatchEvent(new Event('change', { bubbles: true }));
-                    }
-                });
-
-                optBtn.addEventListener('keydown', function (ev) {
-                    var idx = optionButtons.indexOf(optBtn);
-                    if (ev.key === 'ArrowDown') {
-                        ev.preventDefault();
-                        var next = optionButtons[(idx + 1) % optionButtons.length];
-                        if (next) { next.focus(); }
-                    } else if (ev.key === 'ArrowUp') {
-                        ev.preventDefault();
-                        var prev = optionButtons[(idx - 1 + optionButtons.length) % optionButtons.length];
-                        if (prev) { prev.focus(); }
-                    } else if (ev.key === 'Escape') {
-                        ev.preventDefault();
-                        closeAllDiscordSelects(null);
-                        trigger.focus();
-                    }
-                });
-
-                optionButtons.push(optBtn);
-                menu.appendChild(optBtn);
-            });
-
-            function syncThisSelect() {
-                var selectedOpt = selectEl.options[selectEl.selectedIndex] || selectEl.options[0];
-                valueSpan.textContent = selectedOpt ? selectedOpt.textContent : '';
-                optionButtons.forEach(function (btn, idx) {
-                    var nativeOpt = selectEl.options[idx];
-                    var isSel = btn.dataset.value === selectEl.value;
-                    btn.disabled = !!(nativeOpt && nativeOpt.disabled);
-                    btn.classList.toggle('is-selected', isSel);
-                    btn.setAttribute('aria-selected', isSel ? 'true' : 'false');
-                });
-            }
-
-            trigger.addEventListener('click', function (ev) {
-                ev.preventDefault();
-                ev.stopPropagation();
-                var willOpen = menu.hidden;
-                closeProfileDropdown();
-                closeAllDiscordSelects(willOpen ? wrap : null);
-                if (willOpen) {
-                    menu.hidden = false;
-                    wrap.classList.add('is-open');
-                    trigger.setAttribute('aria-expanded', 'true');
-                    var selectedBtn = menu.querySelector('.discord-select-option.is-selected') || optionButtons[0];
-                    if (selectedBtn) {
-                        selectedBtn.focus();
-                    }
-                } else {
-                    menu.hidden = true;
-                    wrap.classList.remove('is-open');
-                    trigger.setAttribute('aria-expanded', 'false');
-                }
-            });
-
-            selectEl.addEventListener('change', syncThisSelect);
-            syncThisSelect();
-            discordSelectSyncers.push(syncThisSelect);
-
-            wrap.appendChild(trigger);
-            wrap.appendChild(menu);
-        });
-    }
-
-    initDiscordSelects();
-
-    window.syncDiscordSelects = function () {
-        discordSelectSyncers.forEach(function (fn) {
-            fn();
-        });
-    };
-
-    document.addEventListener('click', function (ev) {
-        if (!ev.target.closest('.discord-select')) {
-            closeAllDiscordSelects(null);
-        }
-        if (!ev.target.closest('.profile-menu-wrap')) {
-            closeProfileDropdown();
-        }
-    });
-
-    document.addEventListener('keydown', function (ev) {
-        if (ev.key === 'Escape') {
-            closeProfileDropdown();
-            closeAllDiscordSelects(null);
-            closeMobileDrawer();
-        }
-    });
-
-    // -------------------------------------------------------------------------
-    // Zones d'upload d'image personnalisées (glisser-déposer + réinitialisation)
-    // -------------------------------------------------------------------------
-    function formatFileSize(bytes) {
-        if (!bytes || bytes < 1024) {
-            return (bytes || 0) + ' o';
-        }
-        if (bytes < 1024 * 1024) {
-            return Math.round(bytes / 1024) + ' Ko';
-        }
-        return (bytes / (1024 * 1024)).toFixed(1).replace('.', ',') + ' Mo';
-    }
-
-    function syncFileDropzone(inputEl) {
-        if (!inputEl) {
-            return;
-        }
-        var zone = inputEl.closest('[data-file-dropzone]');
-        if (!zone) {
-            return;
-        }
-        var titleEl = zone.querySelector('.file-dropzone-title');
-        var subEl = zone.querySelector('.file-dropzone-sub');
-        var clearBtn = zone.querySelector('.file-dropzone-clear');
-        var file = inputEl.files && inputEl.files[0];
-
-        if (file) {
-            zone.classList.add('has-file');
-            if (titleEl) {
-                titleEl.textContent = file.name;
-            }
-            if (subEl) {
-                subEl.textContent = formatFileSize(file.size) + ' · prêt à envoyer';
-            }
-            if (clearBtn) {
-                clearBtn.hidden = false;
-            }
-        } else {
-            zone.classList.remove('has-file');
-            if (titleEl && zone.dataset.defaultTitle) {
-                titleEl.textContent = zone.dataset.defaultTitle;
-            }
-            if (subEl && subEl.dataset.defaultHint) {
-                subEl.textContent = subEl.dataset.defaultHint;
-            }
-            if (clearBtn) {
-                clearBtn.hidden = true;
-            }
-        }
-    }
-
-    document.querySelectorAll('[data-file-dropzone]').forEach(function (zone) {
-        var input = zone.querySelector('.file-dropzone-input');
-        var titleEl = zone.querySelector('.file-dropzone-title');
-        var clearBtn = zone.querySelector('.file-dropzone-clear');
-        if (!input) {
-            return;
-        }
-        if (titleEl) {
-            zone.dataset.defaultTitle = titleEl.textContent;
-        }
-
-        zone.addEventListener('click', function (ev) {
-            if (ev.target.closest('.file-dropzone-clear') || ev.target === input) {
-                return;
-            }
-            input.click();
-        });
-
-        ['dragenter', 'dragover'].forEach(function (evtName) {
-            zone.addEventListener(evtName, function (ev) {
-                ev.preventDefault();
-                zone.classList.add('is-dragover');
-            });
-        });
-
-        ['dragleave', 'drop'].forEach(function (evtName) {
-            zone.addEventListener(evtName, function (ev) {
-                ev.preventDefault();
-                zone.classList.remove('is-dragover');
-            });
-        });
-
-        zone.addEventListener('drop', function (ev) {
-            var dt = ev.dataTransfer;
-            if (!dt || !dt.files || dt.files.length === 0) {
-                return;
-            }
-            try {
-                var transfer = new DataTransfer();
-                transfer.items.add(dt.files[0]);
-                input.files = transfer.files;
-                input.dispatchEvent(new Event('change', { bubbles: true }));
-            } catch (err) {
-                // Fallback si DataTransfer non constructible
-            }
-        });
-
-        input.addEventListener('change', function () {
-            syncFileDropzone(input);
-        });
-
-        if (clearBtn) {
-            clearBtn.addEventListener('click', function (ev) {
-                ev.preventDefault();
-                ev.stopPropagation();
-                input.value = '';
-                syncFileDropzone(input);
-                input.dispatchEvent(new Event('change', { bubbles: true }));
-            });
-        }
-
-        syncFileDropzone(input);
-    });
-
-    // -------------------------------------------------------------------------
-    // Repli propre si une image de jeu échoue à charger
-    // -------------------------------------------------------------------------
-    function attachImageFallback(img) {
-        if (!img || img.dataset.fallbackBound) {
-            return;
-        }
-        img.dataset.fallbackBound = '1';
-        img.addEventListener('error', function () {
-            var parent = img.parentElement;
-            if (!parent) {
-                return;
-            }
-            var placeholder = document.createElement('div');
-            placeholder.className = 'game-cover-placeholder';
-            placeholder.textContent = '🎮 Image indisponible';
-            parent.replaceChild(placeholder, img);
-        });
-    }
-
-    document.querySelectorAll('.game-cover-img').forEach(attachImageFallback);
-
-    function replaceBrokenAvatar(img) {
-        var parent = img.parentElement;
-        if (!parent) {
-            return;
-        }
-        var span = document.createElement('span');
-        span.className = (img.className ? img.className + ' ' : 'avatar ') + 'avatar-fallback';
-        span.style.background = img.dataset.bg || '#4f46e5';
-        span.setAttribute('aria-hidden', 'true');
-        span.textContent = img.dataset.initials || '?';
-        parent.replaceChild(span, img);
-    }
-
-    function attachAvatarFallback(img) {
-        if (!img || img.tagName !== 'IMG' || img.dataset.avatarFallbackBound) {
-            return;
-        }
-        img.dataset.avatarFallbackBound = '1';
-        if (img.complete && img.naturalWidth === 0) {
-            replaceBrokenAvatar(img);
-            return;
-        }
-        img.addEventListener('error', function () {
-            replaceBrokenAvatar(img);
-        });
-    }
-
-    document.querySelectorAll('img.avatar').forEach(attachAvatarFallback);
-
-    // -------------------------------------------------------------------------
-    // Aperçus d'images avant upload
+    // Aperçus d'images avant upload (création de profil & couvertures de jeux)
     // -------------------------------------------------------------------------
     var createAvatarInput = document.getElementById('createAvatarInput');
     var createAvatarPreview = document.getElementById('createAvatarPreview');
@@ -870,11 +46,14 @@
 
     function initCoverUploaders() {
         document.querySelectorAll('.cover-upload-box[data-cover-uploader]').forEach(function (boxEl) {
+            var wrapEl = boxEl.closest('.cover-upload-wrap') || boxEl.parentElement;
             var fileInput = boxEl.querySelector('.cover-upload-input');
             var previewImg = boxEl.querySelector('.cover-upload-preview');
-            var clearBtn = boxEl.querySelector('.cover-upload-clear');
+            var clearBtn = wrapEl ? wrapEl.querySelector('.cover-upload-clear') : null;
             var formScope = boxEl.closest('form') || document;
             var urlInput = formScope.querySelector('[data-cover-url-input]');
+            var keepInput = boxEl.dataset.coverUploader === 'edit' ? document.getElementById('editGameKeepExisting') : null;
+            var removeInput = boxEl.dataset.coverUploader === 'edit' ? document.getElementById('editGameRemoveImage') : null;
             var syncToken = 0;
 
             function showPreview(src) {
@@ -904,6 +83,8 @@
                 var token = ++syncToken;
                 var file = fileInput && fileInput.files && fileInput.files[0];
                 if (file) {
+                    if (keepInput) { keepInput.value = '0'; }
+                    if (removeInput) { removeInput.value = '0'; }
                     var reader = new FileReader();
                     reader.onload = function (ev) {
                         if (token !== syncToken) {
@@ -917,7 +98,14 @@
 
                 var rawUrl = urlInput ? urlInput.value.trim() : '';
                 if (rawUrl !== '') {
+                    if (keepInput) { keepInput.value = '0'; }
+                    if (removeInput) { removeInput.value = '0'; }
                     showPreview(rawUrl);
+                    return;
+                }
+
+                if (boxEl.dataset.existingLocalSrc) {
+                    showPreview(boxEl.dataset.existingLocalSrc);
                     return;
                 }
 
@@ -929,14 +117,14 @@
             if (previewImg) {
                 previewImg.addEventListener('error', function () {
                     var hasLocalFile = fileInput && fileInput.files && fileInput.files.length > 0;
-                    if (!hasLocalFile) {
+                    if (!hasLocalFile && !boxEl.dataset.existingLocalSrc) {
                         clearPreview();
                     }
                 });
             }
 
             boxEl.addEventListener('click', function (ev) {
-                if (ev.target.closest('.cover-upload-clear') || ev.target === fileInput) {
+                if (ev.target === fileInput) {
                     return;
                 }
                 if (fileInput) {
@@ -989,7 +177,12 @@
             }
 
             if (urlInput) {
-                urlInput.addEventListener('input', sync);
+                urlInput.addEventListener('input', function () {
+                    if (urlInput.value.trim() !== '') {
+                        delete boxEl.dataset.existingLocalSrc;
+                    }
+                    sync();
+                });
                 urlInput.addEventListener('change', sync);
             }
 
@@ -1005,6 +198,9 @@
                     if (urlInput && urlInput.value.trim() !== '') {
                         urlInput.value = '';
                     }
+                    delete boxEl.dataset.existingLocalSrc;
+                    if (keepInput) { keepInput.value = '0'; }
+                    if (removeInput) { removeInput.value = '1'; }
                     sync();
                 });
             }
@@ -1016,81 +212,142 @@
     initCoverUploaders();
 
     // -------------------------------------------------------------------------
-    // Helper API JSON & utilitaires
+    // Barre de progression de vote & Consensus bar
     // -------------------------------------------------------------------------
-    function normalizeSearch(str) {
-        var s = String(str || '').toLowerCase().trim();
-        if (typeof s.normalize === 'function') {
-            s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-        }
-        return s;
-    }
+    var voteProgressText = document.getElementById('voteProgressText');
+    var voteProgressFill = document.getElementById('voteProgressFill');
 
-    function postApi(formData) {
-        formData.append('csrf_token', csrfToken);
-        return fetch('api.php', {
-            method: 'POST',
-            body: formData,
-            credentials: 'same-origin'
-        }).then(function (res) {
-            return res.text().then(function (raw) {
-                var data = null;
-                try {
-                    data = raw ? JSON.parse(raw) : null;
-                } catch (err) {
-                    throw new Error('Réponse serveur invalide (code ' + res.status + ').');
-                }
-                if (!res.ok && (!data || !data.error)) {
-                    throw new Error('Erreur serveur (' + res.status + ').');
-                }
-                return data || {};
-            });
+    function updateVoteProgressBar() {
+        var controls = document.querySelectorAll('.game-row .vote-controls');
+        var total = controls.length;
+        var voted = 0;
+        controls.forEach(function (ctrl) {
+            if (ctrl.dataset.interested !== '') {
+                voted++;
+            }
         });
+        var pct = total > 0 ? Math.round((voted / total) * 1000) / 10 : 0;
+        if (voteProgressText) {
+            voteProgressText.textContent = voted + ' / ' + total + ' jeu' + (total > 1 ? 'x' : '') + ' voté' + (voted > 1 ? 's' : '');
+        }
+        if (voteProgressFill) {
+            voteProgressFill.style.width = pct + '%';
+        }
+    }
+
+    function updateConsensusBar(gameRow, consensus) {
+        if (!gameRow || !consensus) {
+            return;
+        }
+        var wrap = gameRow.querySelector('[data-consensus-bar]');
+        if (!wrap) {
+            return;
+        }
+        var yes = Number(consensus.yes || 0);
+        var maybe = Number(consensus.maybe || 0);
+        var no = Number(consensus.no || 0);
+        var total = yes + maybe + no;
+
+        wrap.dataset.yes = String(yes);
+        wrap.dataset.maybe = String(maybe);
+        wrap.dataset.no = String(no);
+        wrap.classList.toggle('is-empty', total === 0);
+        wrap.setAttribute('data-tooltip', total > 0 ? (yes + ' 👍 · ' + maybe + ' 🤔 · ' + no + ' 👎') : 'Aucun avis exprimé pour le moment');
+
+        var yesPct = total > 0 ? (yes / total) * 100 : 0;
+        var maybePct = total > 0 ? (maybe / total) * 100 : 0;
+        var noPct = total > 0 ? Math.max(0, 100 - yesPct - maybePct) : 0;
+
+        var segYes = wrap.querySelector('.consensus-yes');
+        var segMaybe = wrap.querySelector('.consensus-maybe');
+        var segNo = wrap.querySelector('.consensus-no');
+        if (segYes) { segYes.style.width = yesPct.toFixed(2) + '%'; }
+        if (segMaybe) { segMaybe.style.width = maybePct.toFixed(2) + '%'; }
+        if (segNo) { segNo.style.width = noPct.toFixed(2) + '%'; }
+
+        var countsEl = wrap.querySelector('.game-consensus-counts');
+        if (countsEl) {
+            countsEl.innerHTML = '';
+            if (total === 0) {
+                var emptySp = document.createElement('span');
+                emptySp.className = 'consensus-count-empty';
+                emptySp.textContent = '0 vote';
+                countsEl.appendChild(emptySp);
+            } else {
+                var sY = document.createElement('span');
+                sY.className = 'consensus-count-yes';
+                sY.textContent = yes + '👍';
+                countsEl.appendChild(sY);
+                if (maybe > 0) {
+                    var sM = document.createElement('span');
+                    sM.className = 'consensus-count-maybe';
+                    sM.textContent = maybe + '🤔';
+                    countsEl.appendChild(sM);
+                }
+                if (no > 0) {
+                    var sN = document.createElement('span');
+                    sN.className = 'consensus-count-no';
+                    sN.textContent = no + '👎';
+                    countsEl.appendChild(sN);
+                }
+            }
+        }
     }
 
     // -------------------------------------------------------------------------
-    // Votes en direct & pilules glissantes (Intéressé / Pas intéressé / Possession)
+    // Votes en direct & pilules glissantes (batching strict lecture -> écriture)
     // -------------------------------------------------------------------------
     var INTEREST_TONES = { '1': 'tone-yes', '2': 'tone-maybe', '0': 'tone-no' };
     var OWNED_TONES = { '1': 'tone-owned', '2': 'tone-family' };
 
-    function syncRowPillIndicator(rowEl, toneMap, animate) {
+    function measureRowIndicator(rowEl, toneMap) {
         if (!rowEl) {
-            return;
+            return null;
         }
         var indicator = rowEl.querySelector('.vote-pill-indicator');
         if (!indicator) {
+            return null;
+        }
+        var activeBtn = rowEl.querySelector('.vote-btn.is-active');
+        if (!activeBtn || activeBtn.offsetWidth === 0 || activeBtn.offsetHeight === 0) {
+            return { indicator: indicator, toneMap: toneMap, visible: false };
+        }
+        var val = activeBtn.dataset.voteInterest !== undefined
+            ? activeBtn.dataset.voteInterest
+            : activeBtn.dataset.voteOwned;
+        return {
+            indicator: indicator,
+            toneMap: toneMap,
+            visible: true,
+            tone: toneMap[String(val)] || null,
+            left: activeBtn.offsetLeft,
+            top: activeBtn.offsetTop,
+            width: activeBtn.offsetWidth,
+            height: activeBtn.offsetHeight
+        };
+    }
+
+    function applyRowIndicator(measure, animate) {
+        if (!measure) {
             return;
         }
+        var indicator = measure.indicator;
         if (!animate) {
             indicator.classList.remove('is-ready');
         }
-        var activeBtn = rowEl.querySelector('.vote-btn.is-active');
-        Object.keys(toneMap).forEach(function (k) {
-            indicator.classList.remove(toneMap[k]);
+        Object.keys(measure.toneMap).forEach(function (k) {
+            indicator.classList.remove(measure.toneMap[k]);
         });
-
-        if (!activeBtn || activeBtn.offsetWidth === 0 || activeBtn.offsetHeight === 0) {
+        if (!measure.visible) {
             indicator.classList.remove('is-visible');
         } else {
-            var val = activeBtn.dataset.voteInterest !== undefined
-                ? activeBtn.dataset.voteInterest
-                : activeBtn.dataset.voteOwned;
-            var tone = toneMap[String(val)];
-            if (tone) {
-                indicator.classList.add(tone);
+            if (measure.tone) {
+                indicator.classList.add(measure.tone);
             }
-            indicator.style.transform = 'translate3d(' + activeBtn.offsetLeft + 'px, ' + activeBtn.offsetTop + 'px, 0)';
-            indicator.style.width = activeBtn.offsetWidth + 'px';
-            indicator.style.height = activeBtn.offsetHeight + 'px';
+            indicator.style.transform = 'translate3d(' + measure.left + 'px, ' + measure.top + 'px, 0)';
+            indicator.style.width = measure.width + 'px';
+            indicator.style.height = measure.height + 'px';
             indicator.classList.add('is-visible');
-        }
-
-        if (!animate && !prefersReducedMotion) {
-            void indicator.offsetWidth;
-            window.requestAnimationFrame(function () {
-                indicator.classList.add('is-ready');
-            });
         }
     }
 
@@ -1099,14 +356,42 @@
             return;
         }
         controlsEl.classList.add('has-pill-indicators');
-        syncRowPillIndicator(controlsEl.querySelector('.vote-interest-row'), INTEREST_TONES, animate);
-        syncRowPillIndicator(controlsEl.querySelector('.vote-owned-row'), OWNED_TONES, animate);
+        var m1 = measureRowIndicator(controlsEl.querySelector('.vote-interest-row'), INTEREST_TONES);
+        var m2 = measureRowIndicator(controlsEl.querySelector('.vote-owned-row'), OWNED_TONES);
+        applyRowIndicator(m1, animate);
+        applyRowIndicator(m2, animate);
+        if (!animate && !prefersReducedMotion) {
+            window.requestAnimationFrame(function () {
+                if (m1 && m1.indicator) { m1.indicator.classList.add('is-ready'); }
+                if (m2 && m2.indicator) { m2.indicator.classList.add('is-ready'); }
+            });
+        }
     }
 
     function syncAllVoteIndicators(animate) {
-        document.querySelectorAll('.vote-controls').forEach(function (ctrl) {
-            syncVoteIndicators(ctrl, animate);
+        var ctrls = document.querySelectorAll('.game-row:not([hidden]) .vote-controls');
+        var jobs = [];
+        // Passe 1 : lecture DOM uniquement
+        ctrls.forEach(function (ctrl) {
+            ctrl.classList.add('has-pill-indicators');
+            jobs.push({
+                m1: measureRowIndicator(ctrl.querySelector('.vote-interest-row'), INTEREST_TONES),
+                m2: measureRowIndicator(ctrl.querySelector('.vote-owned-row'), OWNED_TONES)
+            });
         });
+        // Passe 2 : écriture DOM uniquement (aucun reflow forcé dans la boucle)
+        jobs.forEach(function (job) {
+            applyRowIndicator(job.m1, animate);
+            applyRowIndicator(job.m2, animate);
+        });
+        if (!animate && !prefersReducedMotion && jobs.length > 0) {
+            window.requestAnimationFrame(function () {
+                jobs.forEach(function (job) {
+                    if (job.m1 && job.m1.indicator) { job.m1.indicator.classList.add('is-ready'); }
+                    if (job.m2 && job.m2.indicator) { job.m2.indicator.classList.add('is-ready'); }
+                });
+            });
+        }
     }
 
     syncAllVoteIndicators(false);
@@ -1156,16 +441,95 @@
             var ownedActive = owned === 1;
             btnOwned.classList.toggle('is-active', ownedActive);
             btnOwned.setAttribute('aria-pressed', ownedActive ? 'true' : 'false');
-            btnOwned.textContent = ownedActive ? '✅ J\'ai le jeu' : '⬜ J\'ai le jeu';
+            var ownedIcon = btnOwned.querySelector('.vote-svg-icon');
+            if (ownedIcon) {
+                ownedIcon.innerHTML = Core.svgIcon(ownedActive ? 'check-circle' : 'circle', 15);
+            }
         }
         if (btnFamily) {
             var familyActive = owned === 2;
             btnFamily.classList.toggle('is-active', familyActive);
             btnFamily.setAttribute('aria-pressed', familyActive ? 'true' : 'false');
-            btnFamily.textContent = familyActive ? '✅ Famille Steam' : '⬜ Famille Steam';
+            var famIcon = btnFamily.querySelector('.vote-svg-icon');
+            if (famIcon) {
+                famIcon.innerHTML = Core.svgIcon(familyActive ? 'check-circle' : 'users', 15);
+            }
         }
 
         syncVoteIndicators(controlsEl, !prefersReducedMotion);
+    }
+
+    function replaceVotersContentWithFlip(votersPanel, nextHtml, forceExpand) {
+        if (!votersPanel) {
+            return;
+        }
+        var votersContent = votersPanel.querySelector('.voters-content');
+        if (!votersContent) {
+            return;
+        }
+        if (typeof votersPanel._cleanupMorph === 'function') {
+            votersPanel._cleanupMorph();
+        }
+        var wasExpanded = typeof forceExpand === 'boolean'
+            ? forceExpand
+            : votersPanel.classList.contains('is-expanded');
+
+        // Capturer positions avant mise à jour pour FLIP fluide des chips/rings
+        var selector = (window.innerWidth <= 960 && !wasExpanded)
+            ? '.voter-ring[data-voter-id]'
+            : '.voter-chip[data-voter-id]';
+
+        var prevRects = {};
+        if (!prefersReducedMotion) {
+            votersContent.querySelectorAll(selector).forEach(function (el) {
+                var id = el.getAttribute('data-voter-id');
+                if (id) {
+                    prevRects[id] = el.getBoundingClientRect();
+                }
+            });
+        }
+
+        votersContent.innerHTML = nextHtml;
+        votersContent.querySelectorAll('img.avatar').forEach(Core.attachAvatarFallback);
+
+        var newTrigger = votersContent.querySelector('.voters-compact-trigger');
+        if (wasExpanded && newTrigger) {
+            votersPanel.classList.add('is-expanded');
+            newTrigger.setAttribute('aria-expanded', 'true');
+        } else {
+            votersPanel.classList.remove('is-expanded');
+        }
+
+        if (!prefersReducedMotion && Object.keys(prevRects).length > 0) {
+            var moved = [];
+            votersContent.querySelectorAll(selector).forEach(function (el) {
+                var id = el.getAttribute('data-voter-id');
+                var prev = id ? prevRects[id] : null;
+                if (!prev) {
+                    el.classList.add('voter-pop-in');
+                    return;
+                }
+                var next = el.getBoundingClientRect();
+                var dx = prev.left - next.left;
+                var dy = prev.top - next.top;
+                if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+                    el.style.transition = 'none';
+                    el.style.transform = 'translate3d(' + dx.toFixed(1) + 'px, ' + dy.toFixed(1) + 'px, 0)';
+                    moved.push(el);
+                }
+            });
+            if (moved.length > 0) {
+                void votersContent.offsetWidth;
+                moved.forEach(function (el) {
+                    el.style.transition = 'transform 260ms var(--ease-spring)';
+                    el.style.transform = 'translate3d(0, 0, 0)';
+                    setTimeout(function () {
+                        el.style.transition = '';
+                        el.style.transform = '';
+                    }, 280);
+                });
+            }
+        }
     }
 
     var inFlightVoteByGame = {};
@@ -1195,27 +559,23 @@
             }
 
             var votersPanel = document.querySelector('[data-voters-panel="' + gameId + '"]');
-            var votersContent = votersPanel ? votersPanel.querySelector('.voters-content') : null;
-            if (votersContent) {
-                if (typeof votersPanel._cleanupMorph === 'function') {
-                    votersPanel._cleanupMorph();
-                }
-                var wasExpanded = votersPanel.classList.contains('is-expanded');
-                votersContent.innerHTML = data.voters_html;
-                votersContent.querySelectorAll('img.avatar').forEach(attachAvatarFallback);
-
-                var newTrigger = votersContent.querySelector('.voters-compact-trigger');
-                if (wasExpanded && newTrigger) {
-                    newTrigger.setAttribute('aria-expanded', 'true');
-                } else {
-                    votersPanel.classList.remove('is-expanded');
-                }
+            if (votersPanel) {
+                replaceVotersContentWithFlip(votersPanel, data.voters_html);
             }
 
             var gameRow = controlsEl.closest('.game-row');
-            if (gameRow && hideVotedActive) {
-                gameRow.classList.toggle('is-just-voted', data.interested !== null);
+            if (gameRow) {
+                updateConsensusBar(gameRow, data.consensus);
+                if (hideVotedActive) {
+                    gameRow.classList.toggle('is-just-voted', data.interested !== null);
+                }
+                var delBtn = gameRow.querySelector('.js-delete-game');
+                if (delBtn && votersPanel) {
+                    var cnt = votersPanel.querySelectorAll('.voter-chip').length;
+                    delBtn.dataset.votesCount = String(cnt);
+                }
             }
+            updateVoteProgressBar();
             syncHideVotedControls();
 
             if (statusEl && !pendingVoteByGame[gameId]) {
@@ -1231,6 +591,7 @@
                 statusEl.classList.add('is-error');
                 statusEl.textContent = err.message || 'Erreur réseau.';
             }
+            showToast(err.message || 'Erreur lors du vote.', 'error');
         }).finally(function () {
             delete inFlightVoteByGame[gameId];
             var queued = pendingVoteByGame[gameId];
@@ -1247,6 +608,7 @@
             return;
         }
         updateVoteUI(controlsEl, nextInterested, nextOwned);
+        updateVoteProgressBar();
         if (inFlightVoteByGame[gameId]) {
             pendingVoteByGame[gameId] = {
                 controlsEl: controlsEl,
@@ -1259,10 +621,11 @@
     }
 
     // -------------------------------------------------------------------------
-    // Filtrer les jeux déjà votés + recherche rapide sur index.php
+    // Filtrer les jeux déjà votés + recherche rapide + filtre rapide sur index.php
     // -------------------------------------------------------------------------
     var HIDE_VOTED_STORAGE_KEY = 'games_ideas_hide_voted';
     var listSearchInput = document.getElementById('listSearch');
+    var listQuickFilterEl = document.getElementById('listQuickFilter');
     var clearListSearchBtn = document.getElementById('clearListSearchBtn');
     var noSearchResultsNotice = document.getElementById('noSearchResultsNotice');
     var toggleHideVotedInput = document.getElementById('toggleHideVotedInput');
@@ -1317,52 +680,73 @@
 
         var visibleRows = document.querySelectorAll('.game-row:not([hidden])').length;
         var hasSearch = listSearchInput && normalizeSearch(listSearchInput.value) !== '';
+        var hasQuick = listQuickFilterEl && listQuickFilterEl.value !== 'all';
 
         if (noSearchResultsNotice) {
-            noSearchResultsNotice.hidden = !(hasSearch && visibleRows === 0);
+            noSearchResultsNotice.hidden = !((hasSearch || hasQuick) && visibleRows === 0);
         }
         if (allVotedNotice) {
-            allVotedNotice.hidden = !(hideVotedActive && !hasSearch && visibleRows === 0);
+            allVotedNotice.hidden = !(hideVotedActive && !hasSearch && !hasQuick && visibleRows === 0);
         }
     }
 
-    function applyIndexFilters(resetJustVoted) {
+    function applyIndexFilters(resetJustVoted, animateFlip) {
         var q = listSearchInput ? normalizeSearch(listSearchInput.value) : '';
+        var quick = listQuickFilterEl ? listQuickFilterEl.value : 'all';
+        var rows = document.querySelectorAll('.game-row');
 
-        document.querySelectorAll('.game-row').forEach(function (row) {
-            if (resetJustVoted) {
-                row.classList.remove('is-just-voted');
-            }
-
-            var ctrl = row.querySelector('.vote-controls');
-            var hasInterestVote = ctrl && ctrl.dataset.interested !== '';
-            var hiddenByVoted = hideVotedActive && hasInterestVote && !row.classList.contains('is-just-voted');
-
-            var hiddenBySearch = false;
-            if (q !== '') {
-                var titleNode = row.querySelector('.game-title');
-                var descNode = row.querySelector('.game-desc');
-                var tagNodes = row.querySelectorAll('.tag-name');
-                var tagsText = [];
-                tagNodes.forEach(function (tn) {
-                    tagsText.push(tn.textContent);
-                });
-                var hay = normalizeSearch(
-                    (titleNode ? titleNode.textContent : '') + ' ' +
-                    (descNode ? descNode.textContent : '') + ' ' +
-                    tagsText.join(' ')
-                );
-                hiddenBySearch = hay.indexOf(q) === -1;
-            }
-
-            row.hidden = !!(hiddenByVoted || hiddenBySearch);
-            if (!row.hidden && row.classList.contains('anim-reveal') && !row.classList.contains('is-visible')) {
-                var rect = row.getBoundingClientRect();
-                if (rect.top < window.innerHeight + 120) {
-                    row.classList.add('is-visible');
+        var mutate = function () {
+            rows.forEach(function (row) {
+                if (resetJustVoted) {
+                    row.classList.remove('is-just-voted');
                 }
-            }
-        });
+
+                var ctrl = row.querySelector('.vote-controls');
+                var myInt = ctrl ? ctrl.dataset.interested : '';
+                var hasInterestVote = myInt !== '';
+                var hiddenByVoted = hideVotedActive && hasInterestVote && !row.classList.contains('is-just-voted');
+
+                var hiddenByQuick = false;
+                if (quick === 'unvoted') {
+                    hiddenByQuick = hasInterestVote;
+                } else if (quick === 'my_yes') {
+                    hiddenByQuick = myInt !== '1';
+                } else if (quick === 'free') {
+                    hiddenByQuick = Number(row.dataset.price || 0) > 0;
+                }
+
+                var hiddenBySearch = false;
+                if (q !== '') {
+                    var titleNode = row.querySelector('.game-title');
+                    var descNode = row.querySelector('.game-desc');
+                    var tagNodes = row.querySelectorAll('.tag-name');
+                    var tagsText = [];
+                    tagNodes.forEach(function (tn) {
+                        tagsText.push(tn.textContent);
+                    });
+                    var hay = normalizeSearch(
+                        (titleNode ? titleNode.textContent : '') + ' ' +
+                        (descNode ? descNode.textContent : '') + ' ' +
+                        tagsText.join(' ')
+                    );
+                    hiddenBySearch = hay.indexOf(q) === -1;
+                }
+
+                row.hidden = !!(hiddenByVoted || hiddenByQuick || hiddenBySearch);
+                if (!row.hidden && row.classList.contains('anim-reveal') && !row.classList.contains('is-visible')) {
+                    var rect = row.getBoundingClientRect();
+                    if (rect.top < window.innerHeight + 160) {
+                        row.classList.add('is-visible');
+                    }
+                }
+            });
+        };
+
+        if (animateFlip) {
+            flipAnimate(rows, mutate, { duration: 260 });
+        } else {
+            mutate();
+        }
         syncHideVotedControls();
         syncAllVoteIndicators(false);
     }
@@ -1381,7 +765,7 @@
                         observer.unobserve(entry.target);
                     }
                 });
-            }, { rootMargin: '60px 0px', threshold: 0.03 });
+            }, { rootMargin: '80px 0px', threshold: 0.02 });
         }
 
         var aboveIdx = 0;
@@ -1396,7 +780,7 @@
             }
             var rect = row.getBoundingClientRect();
             if (rect.top < vpHeight + 40) {
-                row.style.setProperty('--reveal-delay', (Math.min(aboveIdx, 5) * 28) + 'ms');
+                row.style.setProperty('--reveal-delay', (Math.min(aboveIdx, 5) * 26) + 'ms');
                 aboveIdx++;
                 window.requestAnimationFrame(function () {
                     row.classList.add('is-visible');
@@ -1412,16 +796,26 @@
     initCardReveal();
 
     if (listSearchInput) {
-        listSearchInput.addEventListener('input', function () {
-            applyIndexFilters(false);
+        listSearchInput.addEventListener('input', Core.debounce(function () {
+            applyIndexFilters(false, true);
+        }, 120));
+    }
+
+    if (listQuickFilterEl) {
+        listQuickFilterEl.addEventListener('change', function () {
+            applyIndexFilters(false, true);
         });
     }
 
-    if (clearListSearchBtn && listSearchInput) {
+    if (clearListSearchBtn) {
         clearListSearchBtn.addEventListener('click', function () {
-            listSearchInput.value = '';
-            applyIndexFilters(false);
-            listSearchInput.focus();
+            if (listSearchInput) { listSearchInput.value = ''; }
+            if (listQuickFilterEl) {
+                listQuickFilterEl.value = 'all';
+                Core.syncDiscordSelects();
+            }
+            applyIndexFilters(false, true);
+            if (listSearchInput) { listSearchInput.focus(); }
         });
     }
 
@@ -1430,14 +824,14 @@
         toggleHideVotedInput.addEventListener('change', function () {
             hideVotedActive = !!toggleHideVotedInput.checked;
             persistHideVoted();
-            applyIndexFilters(true);
+            applyIndexFilters(true, true);
         });
-        applyIndexFilters(true);
+        applyIndexFilters(true, false);
     }
 
     if (reapplyHideVotedBtn) {
         reapplyHideVotedBtn.addEventListener('click', function () {
-            applyIndexFilters(true);
+            applyIndexFilters(true, true);
         });
     }
 
@@ -1445,8 +839,384 @@
         showAllGamesBtn.addEventListener('click', function () {
             hideVotedActive = false;
             persistHideVoted();
-            applyIndexFilters(true);
+            applyIndexFilters(true, true);
         });
+    }
+
+    // Support ancre #game-X même si "Masquer déjà votés" est actif
+    function handleGameAnchor() {
+        var h = window.location.hash || '';
+        if (h.indexOf('#game-') !== 0) {
+            return;
+        }
+        var targetRow = document.querySelector(h);
+        if (!targetRow || !targetRow.classList.contains('game-row')) {
+            return;
+        }
+        if (targetRow.hidden) {
+            targetRow.classList.add('is-just-voted');
+            targetRow.hidden = false;
+            syncHideVotedControls();
+            syncAllVoteIndicators(false);
+        }
+        if (targetRow.classList.contains('anim-reveal')) {
+            targetRow.classList.add('is-visible');
+        }
+        setTimeout(function () {
+            targetRow.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'center' });
+            targetRow.classList.add('is-highlighted');
+            setTimeout(function () {
+                targetRow.classList.remove('is-highlighted');
+            }, 1800);
+        }, 100);
+    }
+
+    handleGameAnchor();
+    window.addEventListener('hashchange', handleGameAnchor);
+
+    // -------------------------------------------------------------------------
+    // Morphing des avatars votants sur mobile + clics de vote
+    // -------------------------------------------------------------------------
+    function relRect(el, box) {
+        var r = el.getBoundingClientRect();
+        return {
+            x: r.left - box.left,
+            y: r.top - box.top,
+            w: r.width,
+            h: r.height
+        };
+    }
+
+    function toggleVotersPanelSmooth(panel) {
+        if (!panel) {
+            return;
+        }
+        if (typeof panel._cleanupMorph === 'function') {
+            panel._cleanupMorph();
+        }
+
+        var votersContent = panel.querySelector('.voters-content');
+        var nextExpanded = !panel.classList.contains('is-expanded');
+        var compactTrig = panel.querySelector('.voters-compact-trigger');
+        if (compactTrig) {
+            compactTrig.setAttribute('aria-expanded', nextExpanded ? 'true' : 'false');
+        }
+
+        if (prefersReducedMotion || !votersContent) {
+            panel.classList.toggle('is-expanded', nextExpanded);
+            return;
+        }
+
+        var startBox = votersContent.getBoundingClientRect();
+        var startHeight = startBox.height;
+        var fromMap = {};
+
+        if (nextExpanded) {
+            votersContent.querySelectorAll('.voter-ring[data-voter-id]').forEach(function (ring) {
+                var uid = ring.getAttribute('data-voter-id');
+                var av = ring.querySelector('.avatar');
+                if (!uid || !av) {
+                    return;
+                }
+                var cs = window.getComputedStyle(ring);
+                var dot = ring.querySelector('.voter-ring-dot[data-voter-dot]');
+                fromMap[uid] = {
+                    ringRect: relRect(ring, startBox),
+                    ringColor: cs.borderColor,
+                    ringStyle: cs.borderStyle || 'solid',
+                    avatarEl: av,
+                    dotEl: dot,
+                    dotRect: dot ? relRect(dot, startBox) : null,
+                    dotType: dot ? dot.getAttribute('data-owned-type') : null
+                };
+            });
+        } else {
+            votersContent.querySelectorAll('.voter-chip[data-voter-id]').forEach(function (chip) {
+                var uid = chip.getAttribute('data-voter-id');
+                var av = chip.querySelector('.avatar');
+                if (!uid || !av) {
+                    return;
+                }
+                var badge = chip.querySelector('[data-voter-badge]');
+                fromMap[uid] = {
+                    avatarEl: av,
+                    avatarRect: relRect(av, startBox),
+                    badgeEl: badge,
+                    badgeRect: badge ? relRect(badge, startBox) : null,
+                    badgeText: badge ? badge.textContent.trim() : '',
+                    badgeType: badge ? badge.getAttribute('data-owned-type') : null
+                };
+            });
+        }
+
+        panel.classList.add('is-morphing');
+        panel.classList.toggle('is-expanded', nextExpanded);
+
+        var endBox = votersContent.getBoundingClientRect();
+        var endHeight = endBox.height;
+        var toMap = {};
+
+        if (nextExpanded) {
+            votersContent.querySelectorAll('.voter-chip[data-voter-id]').forEach(function (chip) {
+                var uid = chip.getAttribute('data-voter-id');
+                var av = chip.querySelector('.avatar');
+                if (!uid || !av) {
+                    return;
+                }
+                var badge = chip.querySelector('[data-voter-badge]');
+                toMap[uid] = {
+                    chipEl: chip,
+                    avatarEl: av,
+                    avatarRect: relRect(av, endBox),
+                    badgeEl: badge,
+                    badgeRect: badge ? relRect(badge, endBox) : null,
+                    badgeText: badge ? badge.textContent.trim() : '',
+                    badgeType: badge ? badge.getAttribute('data-owned-type') : null
+                };
+            });
+        } else {
+            votersContent.querySelectorAll('.voter-ring[data-voter-id]').forEach(function (ring) {
+                var uid = ring.getAttribute('data-voter-id');
+                var av = ring.querySelector('.avatar');
+                if (!uid || !av) {
+                    return;
+                }
+                var cs = window.getComputedStyle(ring);
+                var dot = ring.querySelector('.voter-ring-dot[data-voter-dot]');
+                toMap[uid] = {
+                    ringEl: ring,
+                    ringRect: relRect(ring, endBox),
+                    ringColor: cs.borderColor,
+                    ringStyle: cs.borderStyle || 'solid',
+                    avatarEl: av,
+                    dotEl: dot,
+                    dotRect: dot ? relRect(dot, endBox) : null,
+                    dotType: dot ? dot.getAttribute('data-owned-type') : null
+                };
+            });
+        }
+
+        var hiddenEls = [];
+        var fadeEls = [];
+
+        if (nextExpanded) {
+            Object.keys(toMap).forEach(function (uid) {
+                if (!fromMap[uid]) {
+                    return;
+                }
+                toMap[uid].avatarEl.classList.add('is-morph-hidden');
+                hiddenEls.push(toMap[uid].avatarEl);
+                if (fromMap[uid].dotRect && toMap[uid].badgeRect && toMap[uid].badgeEl) {
+                    toMap[uid].badgeEl.classList.add('is-morph-hidden');
+                    hiddenEls.push(toMap[uid].badgeEl);
+                }
+            });
+            votersContent.querySelectorAll('.voter-group-title, .voter-name, .voters-collapse-hint').forEach(function (el, idx) {
+                el.classList.add('voter-morph-fade');
+                el.style.transitionDelay = (45 + idx * 18) + 'ms';
+                fadeEls.push(el);
+            });
+        } else {
+            Object.keys(toMap).forEach(function (uid) {
+                if (!fromMap[uid]) {
+                    return;
+                }
+                toMap[uid].ringEl.classList.add('is-morph-hidden');
+                hiddenEls.push(toMap[uid].ringEl);
+            });
+            votersContent.querySelectorAll('.voters-expand-hint').forEach(function (el) {
+                el.classList.add('voter-morph-fade');
+                el.style.transitionDelay = '90ms';
+                fadeEls.push(el);
+            });
+        }
+
+        votersContent.style.height = startHeight + 'px';
+        votersContent.style.overflow = nextExpanded ? 'hidden' : 'visible';
+
+        var layer = document.createElement('div');
+        layer.className = 'voter-morph-layer';
+        layer.setAttribute('aria-hidden', 'true');
+        votersContent.appendChild(layer);
+
+        var avatarAnimations = [];
+        var badgeAnimations = [];
+
+        Object.keys(toMap).forEach(function (uid) {
+            var from = fromMap[uid];
+            var to = toMap[uid];
+            if (!from) {
+                return;
+            }
+
+            var avatarClone = from.avatarEl.cloneNode(true);
+            avatarClone.removeAttribute('id');
+
+            var ghostAvatar = document.createElement('div');
+            ghostAvatar.className = 'voter-morph-avatar';
+            ghostAvatar.appendChild(avatarClone);
+
+            if (nextExpanded) {
+                ghostAvatar.style.transform = 'translate3d(' + from.ringRect.x + 'px, ' + from.ringRect.y + 'px, 0)';
+                ghostAvatar.style.width = from.ringRect.w + 'px';
+                ghostAvatar.style.height = from.ringRect.h + 'px';
+                ghostAvatar.style.padding = '2px';
+                ghostAvatar.style.border = '2.5px ' + from.ringStyle + ' ' + from.ringColor;
+            } else {
+                ghostAvatar.style.transform = 'translate3d(' + from.avatarRect.x + 'px, ' + from.avatarRect.y + 'px, 0)';
+                ghostAvatar.style.width = from.avatarRect.w + 'px';
+                ghostAvatar.style.height = from.avatarRect.h + 'px';
+                ghostAvatar.style.padding = '0px';
+                ghostAvatar.style.border = '0px ' + to.ringStyle + ' transparent';
+            }
+
+            layer.appendChild(ghostAvatar);
+            avatarAnimations.push({
+                el: ghostAvatar,
+                to: to,
+                nextExpanded: nextExpanded
+            });
+
+            if (nextExpanded && from.dotRect && to.badgeRect) {
+                var badgeType = to.badgeType === 'family' ? 'family' : 'owned';
+                var ghostBadge = document.createElement('div');
+                ghostBadge.className = 'voter-morph-badge is-' + badgeType;
+                var badgeLabel = document.createElement('span');
+                badgeLabel.className = 'voter-morph-badge-label';
+                badgeLabel.textContent = to.badgeText || (badgeType === 'family' ? 'Famille' : 'Possède');
+                ghostBadge.appendChild(badgeLabel);
+
+                ghostBadge.style.transform = 'translate3d(' + from.dotRect.x + 'px, ' + from.dotRect.y + 'px, 0)';
+                ghostBadge.style.width = from.dotRect.w + 'px';
+                ghostBadge.style.height = from.dotRect.h + 'px';
+                ghostBadge.style.borderRadius = '999px';
+                ghostBadge.style.backgroundColor = from.dotType === 'family' ? 'var(--family)' : 'var(--owned)';
+                ghostBadge.style.border = '2px solid var(--surface)';
+                badgeLabel.style.opacity = '0';
+                badgeLabel.style.transform = 'scale(0.35)';
+
+                layer.appendChild(ghostBadge);
+                badgeAnimations.push({
+                    el: ghostBadge,
+                    label: badgeLabel,
+                    toRect: to.badgeRect,
+                    toType: badgeType,
+                    expanding: true
+                });
+            } else if (!nextExpanded && from.badgeRect && to.dotRect) {
+                var collapseType = from.badgeType === 'family' ? 'family' : 'owned';
+                var ghostCollapseBadge = document.createElement('div');
+                ghostCollapseBadge.className = 'voter-morph-badge is-' + collapseType;
+                var collapseLabel = document.createElement('span');
+                collapseLabel.className = 'voter-morph-badge-label';
+                collapseLabel.textContent = from.badgeText || (collapseType === 'family' ? 'Famille' : 'Possède');
+                ghostCollapseBadge.appendChild(collapseLabel);
+
+                ghostCollapseBadge.style.transform = 'translate3d(' + from.badgeRect.x + 'px, ' + from.badgeRect.y + 'px, 0)';
+                ghostCollapseBadge.style.width = from.badgeRect.w + 'px';
+                ghostCollapseBadge.style.height = from.badgeRect.h + 'px';
+                ghostCollapseBadge.style.borderRadius = '4px';
+                ghostCollapseBadge.style.backgroundColor = collapseType === 'family' ? 'var(--family-soft)' : 'var(--owned-soft)';
+                ghostCollapseBadge.style.border = '0px solid var(--surface)';
+                collapseLabel.style.opacity = '1';
+                collapseLabel.style.transform = 'scale(1)';
+
+                layer.appendChild(ghostCollapseBadge);
+                badgeAnimations.push({
+                    el: ghostCollapseBadge,
+                    label: collapseLabel,
+                    toRect: to.dotRect,
+                    toType: to.dotType === 'family' ? 'family' : 'owned',
+                    expanding: false
+                });
+            }
+        });
+
+        void votersContent.offsetHeight;
+
+        votersContent.style.transition = 'height 310ms var(--ease-smooth)';
+        votersContent.style.height = endHeight + 'px';
+
+        avatarAnimations.forEach(function (item) {
+            var el = item.el;
+            el.style.transition = 'transform 310ms var(--ease-spring), width 290ms var(--ease-smooth), height 290ms var(--ease-smooth), padding 240ms var(--ease-smooth), border-width 220ms ease, border-color 200ms ease';
+            if (item.nextExpanded) {
+                el.style.transform = 'translate3d(' + item.to.avatarRect.x + 'px, ' + item.to.avatarRect.y + 'px, 0)';
+                el.style.width = item.to.avatarRect.w + 'px';
+                el.style.height = item.to.avatarRect.h + 'px';
+                el.style.padding = '0px';
+                el.style.borderWidth = '0px';
+                el.style.borderColor = 'transparent';
+            } else {
+                el.style.transform = 'translate3d(' + item.to.ringRect.x + 'px, ' + item.to.ringRect.y + 'px, 0)';
+                el.style.width = item.to.ringRect.w + 'px';
+                el.style.height = item.to.ringRect.h + 'px';
+                el.style.padding = '2px';
+                el.style.borderWidth = '2.5px';
+                el.style.borderColor = item.to.ringColor;
+            }
+        });
+
+        badgeAnimations.forEach(function (item) {
+            var el = item.el;
+            var lbl = item.label;
+            el.style.transition = 'transform 310ms var(--ease-spring), width 300ms var(--ease-spring), height 280ms var(--ease-smooth), border-radius 260ms var(--ease-smooth), background-color 240ms ease, border-width 200ms ease';
+            el.style.transform = 'translate3d(' + item.toRect.x + 'px, ' + item.toRect.y + 'px, 0)';
+            el.style.width = item.toRect.w + 'px';
+            el.style.height = item.toRect.h + 'px';
+            if (item.expanding) {
+                el.style.borderRadius = '4px';
+                el.style.backgroundColor = item.toType === 'family' ? 'var(--family-soft)' : 'var(--owned-soft)';
+                el.style.borderWidth = '0px';
+                el.style.borderColor = 'transparent';
+                lbl.style.transition = 'opacity 180ms ease 85ms, transform 240ms var(--ease-spring) 85ms';
+                lbl.style.opacity = '1';
+                lbl.style.transform = 'scale(1)';
+            } else {
+                el.style.borderRadius = '999px';
+                el.style.backgroundColor = item.toType === 'family' ? 'var(--family)' : 'var(--owned)';
+                el.style.borderWidth = '2px';
+                el.style.borderColor = 'var(--surface)';
+                lbl.style.transition = 'opacity 95ms ease 0ms, transform 140ms ease 0ms';
+                lbl.style.opacity = '0';
+                lbl.style.transform = 'scale(0.35)';
+            }
+        });
+
+        fadeEls.forEach(function (el) {
+            el.classList.add('is-visible');
+        });
+
+        var cleaned = false;
+        var timer = null;
+        function cleanupMorph() {
+            if (cleaned) {
+                return;
+            }
+            cleaned = true;
+            if (timer) {
+                clearTimeout(timer);
+                timer = null;
+            }
+            if (layer.parentNode) {
+                layer.parentNode.removeChild(layer);
+            }
+            hiddenEls.forEach(function (el) {
+                el.classList.remove('is-morph-hidden');
+            });
+            fadeEls.forEach(function (el) {
+                el.classList.remove('voter-morph-fade', 'is-visible');
+                el.style.transitionDelay = '';
+            });
+            panel.classList.remove('is-morphing');
+            votersContent.style.height = '';
+            votersContent.style.overflow = '';
+            votersContent.style.transition = '';
+            panel._cleanupMorph = null;
+        }
+
+        panel._cleanupMorph = cleanupMorph;
+        timer = setTimeout(cleanupMorph, 350);
     }
 
     document.addEventListener('click', function (ev) {
@@ -1470,348 +1240,6 @@
                 }
             }
             return;
-        }
-
-        function relRect(el, box) {
-            var r = el.getBoundingClientRect();
-            return {
-                x: r.left - box.left,
-                y: r.top - box.top,
-                w: r.width,
-                h: r.height
-            };
-        }
-
-        function toggleVotersPanelSmooth(panel) {
-            if (!panel) {
-                return;
-            }
-            if (typeof panel._cleanupMorph === 'function') {
-                panel._cleanupMorph();
-            }
-
-            var votersContent = panel.querySelector('.voters-content');
-            var nextExpanded = !panel.classList.contains('is-expanded');
-            var compactTrig = panel.querySelector('.voters-compact-trigger');
-            if (compactTrig) {
-                compactTrig.setAttribute('aria-expanded', nextExpanded ? 'true' : 'false');
-            }
-
-            if (prefersReducedMotion || !votersContent) {
-                panel.classList.toggle('is-expanded', nextExpanded);
-                return;
-            }
-
-            var startBox = votersContent.getBoundingClientRect();
-            var startHeight = startBox.height;
-            var fromMap = {};
-
-            if (nextExpanded) {
-                votersContent.querySelectorAll('.voter-ring[data-voter-id]').forEach(function (ring) {
-                    var uid = ring.getAttribute('data-voter-id');
-                    var av = ring.querySelector('.avatar');
-                    if (!uid || !av) {
-                        return;
-                    }
-                    var cs = window.getComputedStyle(ring);
-                    var dot = ring.querySelector('.voter-ring-dot[data-voter-dot]');
-                    fromMap[uid] = {
-                        ringRect: relRect(ring, startBox),
-                        ringColor: cs.borderColor,
-                        ringStyle: cs.borderStyle || 'solid',
-                        avatarEl: av,
-                        dotEl: dot,
-                        dotRect: dot ? relRect(dot, startBox) : null,
-                        dotType: dot ? dot.getAttribute('data-owned-type') : null
-                    };
-                });
-            } else {
-                votersContent.querySelectorAll('.voter-chip[data-voter-id]').forEach(function (chip) {
-                    var uid = chip.getAttribute('data-voter-id');
-                    var av = chip.querySelector('.avatar');
-                    if (!uid || !av) {
-                        return;
-                    }
-                    var badge = chip.querySelector('[data-voter-badge]');
-                    fromMap[uid] = {
-                        avatarEl: av,
-                        avatarRect: relRect(av, startBox),
-                        badgeEl: badge,
-                        badgeRect: badge ? relRect(badge, startBox) : null,
-                        badgeText: badge ? badge.textContent.trim() : '',
-                        badgeType: badge ? badge.getAttribute('data-owned-type') : null
-                    };
-                });
-            }
-
-            panel.classList.add('is-morphing');
-            panel.classList.toggle('is-expanded', nextExpanded);
-
-            var endBox = votersContent.getBoundingClientRect();
-            var endHeight = endBox.height;
-            var toMap = {};
-
-            if (nextExpanded) {
-                votersContent.querySelectorAll('.voter-chip[data-voter-id]').forEach(function (chip) {
-                    var uid = chip.getAttribute('data-voter-id');
-                    var av = chip.querySelector('.avatar');
-                    if (!uid || !av) {
-                        return;
-                    }
-                    var badge = chip.querySelector('[data-voter-badge]');
-                    toMap[uid] = {
-                        chipEl: chip,
-                        avatarEl: av,
-                        avatarRect: relRect(av, endBox),
-                        badgeEl: badge,
-                        badgeRect: badge ? relRect(badge, endBox) : null,
-                        badgeText: badge ? badge.textContent.trim() : '',
-                        badgeType: badge ? badge.getAttribute('data-owned-type') : null
-                    };
-                });
-            } else {
-                votersContent.querySelectorAll('.voter-ring[data-voter-id]').forEach(function (ring) {
-                    var uid = ring.getAttribute('data-voter-id');
-                    var av = ring.querySelector('.avatar');
-                    if (!uid || !av) {
-                        return;
-                    }
-                    var cs = window.getComputedStyle(ring);
-                    var dot = ring.querySelector('.voter-ring-dot[data-voter-dot]');
-                    toMap[uid] = {
-                        ringEl: ring,
-                        ringRect: relRect(ring, endBox),
-                        ringColor: cs.borderColor,
-                        ringStyle: cs.borderStyle || 'solid',
-                        avatarEl: av,
-                        dotEl: dot,
-                        dotRect: dot ? relRect(dot, endBox) : null,
-                        dotType: dot ? dot.getAttribute('data-owned-type') : null
-                    };
-                });
-            }
-
-            var hiddenEls = [];
-            var fadeEls = [];
-
-            if (nextExpanded) {
-                Object.keys(toMap).forEach(function (uid) {
-                    if (!fromMap[uid]) {
-                        return;
-                    }
-                    toMap[uid].avatarEl.classList.add('is-morph-hidden');
-                    hiddenEls.push(toMap[uid].avatarEl);
-                    if (fromMap[uid].dotRect && toMap[uid].badgeRect && toMap[uid].badgeEl) {
-                        toMap[uid].badgeEl.classList.add('is-morph-hidden');
-                        hiddenEls.push(toMap[uid].badgeEl);
-                    }
-                });
-                votersContent.querySelectorAll('.voter-group-title, .voter-name, .voters-collapse-hint').forEach(function (el, idx) {
-                    el.classList.add('voter-morph-fade');
-                    el.style.transitionDelay = (45 + idx * 18) + 'ms';
-                    fadeEls.push(el);
-                });
-            } else {
-                Object.keys(toMap).forEach(function (uid) {
-                    if (!fromMap[uid]) {
-                        return;
-                    }
-                    toMap[uid].ringEl.classList.add('is-morph-hidden');
-                    hiddenEls.push(toMap[uid].ringEl);
-                });
-                votersContent.querySelectorAll('.voters-expand-hint').forEach(function (el) {
-                    el.classList.add('voter-morph-fade');
-                    el.style.transitionDelay = '90ms';
-                    fadeEls.push(el);
-                });
-            }
-
-            votersContent.style.height = startHeight + 'px';
-            votersContent.style.overflow = nextExpanded ? 'hidden' : 'visible';
-
-            var layer = document.createElement('div');
-            layer.className = 'voter-morph-layer';
-            layer.setAttribute('aria-hidden', 'true');
-            votersContent.appendChild(layer);
-
-            var avatarAnimations = [];
-            var badgeAnimations = [];
-
-            Object.keys(toMap).forEach(function (uid) {
-                var from = fromMap[uid];
-                var to = toMap[uid];
-                if (!from) {
-                    return;
-                }
-
-                var avatarClone = from.avatarEl.cloneNode(true);
-                avatarClone.removeAttribute('id');
-
-                var ghostAvatar = document.createElement('div');
-                ghostAvatar.className = 'voter-morph-avatar';
-                ghostAvatar.appendChild(avatarClone);
-
-                if (nextExpanded) {
-                    ghostAvatar.style.transform = 'translate3d(' + from.ringRect.x + 'px, ' + from.ringRect.y + 'px, 0)';
-                    ghostAvatar.style.width = from.ringRect.w + 'px';
-                    ghostAvatar.style.height = from.ringRect.h + 'px';
-                    ghostAvatar.style.padding = '2px';
-                    ghostAvatar.style.border = '2.5px ' + from.ringStyle + ' ' + from.ringColor;
-                } else {
-                    ghostAvatar.style.transform = 'translate3d(' + from.avatarRect.x + 'px, ' + from.avatarRect.y + 'px, 0)';
-                    ghostAvatar.style.width = from.avatarRect.w + 'px';
-                    ghostAvatar.style.height = from.avatarRect.h + 'px';
-                    ghostAvatar.style.padding = '0px';
-                    ghostAvatar.style.border = '0px ' + to.ringStyle + ' transparent';
-                }
-
-                layer.appendChild(ghostAvatar);
-                avatarAnimations.push({
-                    el: ghostAvatar,
-                    to: to,
-                    nextExpanded: nextExpanded
-                });
-
-                if (nextExpanded && from.dotRect && to.badgeRect) {
-                    var badgeType = to.badgeType === 'family' ? 'family' : 'owned';
-                    var ghostBadge = document.createElement('div');
-                    ghostBadge.className = 'voter-morph-badge is-' + badgeType;
-                    var badgeLabel = document.createElement('span');
-                    badgeLabel.className = 'voter-morph-badge-label';
-                    badgeLabel.textContent = to.badgeText || (badgeType === 'family' ? 'Famille' : 'Possède');
-                    ghostBadge.appendChild(badgeLabel);
-
-                    ghostBadge.style.transform = 'translate3d(' + from.dotRect.x + 'px, ' + from.dotRect.y + 'px, 0)';
-                    ghostBadge.style.width = from.dotRect.w + 'px';
-                    ghostBadge.style.height = from.dotRect.h + 'px';
-                    ghostBadge.style.borderRadius = '999px';
-                    ghostBadge.style.backgroundColor = from.dotType === 'family' ? 'var(--family)' : 'var(--owned)';
-                    ghostBadge.style.border = '2px solid var(--surface)';
-                    badgeLabel.style.opacity = '0';
-                    badgeLabel.style.transform = 'scale(0.35)';
-
-                    layer.appendChild(ghostBadge);
-                    badgeAnimations.push({
-                        el: ghostBadge,
-                        label: badgeLabel,
-                        toRect: to.badgeRect,
-                        toType: badgeType,
-                        expanding: true
-                    });
-                } else if (!nextExpanded && from.badgeRect && to.dotRect) {
-                    var collapseType = from.badgeType === 'family' ? 'family' : 'owned';
-                    var ghostCollapseBadge = document.createElement('div');
-                    ghostCollapseBadge.className = 'voter-morph-badge is-' + collapseType;
-                    var collapseLabel = document.createElement('span');
-                    collapseLabel.className = 'voter-morph-badge-label';
-                    collapseLabel.textContent = from.badgeText || (collapseType === 'family' ? 'Famille' : 'Possède');
-                    ghostCollapseBadge.appendChild(collapseLabel);
-
-                    ghostCollapseBadge.style.transform = 'translate3d(' + from.badgeRect.x + 'px, ' + from.badgeRect.y + 'px, 0)';
-                    ghostCollapseBadge.style.width = from.badgeRect.w + 'px';
-                    ghostCollapseBadge.style.height = from.badgeRect.h + 'px';
-                    ghostCollapseBadge.style.borderRadius = '4px';
-                    ghostCollapseBadge.style.backgroundColor = collapseType === 'family' ? 'var(--family-soft)' : 'var(--owned-soft)';
-                    ghostCollapseBadge.style.border = '0px solid var(--surface)';
-                    collapseLabel.style.opacity = '1';
-                    collapseLabel.style.transform = 'scale(1)';
-
-                    layer.appendChild(ghostCollapseBadge);
-                    badgeAnimations.push({
-                        el: ghostCollapseBadge,
-                        label: collapseLabel,
-                        toRect: to.dotRect,
-                        toType: to.dotType === 'family' ? 'family' : 'owned',
-                        expanding: false
-                    });
-                }
-            });
-
-            void votersContent.offsetHeight;
-
-            votersContent.style.transition = 'height 310ms var(--ease-smooth)';
-            votersContent.style.height = endHeight + 'px';
-
-            avatarAnimations.forEach(function (item) {
-                var el = item.el;
-                el.style.transition = 'transform 310ms var(--ease-spring), width 290ms var(--ease-smooth), height 290ms var(--ease-smooth), padding 240ms var(--ease-smooth), border-width 220ms ease, border-color 200ms ease';
-                if (item.nextExpanded) {
-                    el.style.transform = 'translate3d(' + item.to.avatarRect.x + 'px, ' + item.to.avatarRect.y + 'px, 0)';
-                    el.style.width = item.to.avatarRect.w + 'px';
-                    el.style.height = item.to.avatarRect.h + 'px';
-                    el.style.padding = '0px';
-                    el.style.borderWidth = '0px';
-                    el.style.borderColor = 'transparent';
-                } else {
-                    el.style.transform = 'translate3d(' + item.to.ringRect.x + 'px, ' + item.to.ringRect.y + 'px, 0)';
-                    el.style.width = item.to.ringRect.w + 'px';
-                    el.style.height = item.to.ringRect.h + 'px';
-                    el.style.padding = '2px';
-                    el.style.borderWidth = '2.5px';
-                    el.style.borderColor = item.to.ringColor;
-                }
-            });
-
-            badgeAnimations.forEach(function (item) {
-                var el = item.el;
-                var lbl = item.label;
-                el.style.transition = 'transform 310ms var(--ease-spring), width 300ms var(--ease-spring), height 280ms var(--ease-smooth), border-radius 260ms var(--ease-smooth), background-color 240ms ease, border-width 200ms ease';
-                el.style.transform = 'translate3d(' + item.toRect.x + 'px, ' + item.toRect.y + 'px, 0)';
-                el.style.width = item.toRect.w + 'px';
-                el.style.height = item.toRect.h + 'px';
-                if (item.expanding) {
-                    el.style.borderRadius = '4px';
-                    el.style.backgroundColor = item.toType === 'family' ? 'var(--family-soft)' : 'var(--owned-soft)';
-                    el.style.borderWidth = '0px';
-                    el.style.borderColor = 'transparent';
-                    lbl.style.transition = 'opacity 180ms ease 85ms, transform 240ms var(--ease-spring) 85ms';
-                    lbl.style.opacity = '1';
-                    lbl.style.transform = 'scale(1)';
-                } else {
-                    el.style.borderRadius = '999px';
-                    el.style.backgroundColor = item.toType === 'family' ? 'var(--family)' : 'var(--owned)';
-                    el.style.borderWidth = '2px';
-                    el.style.borderColor = 'var(--surface)';
-                    lbl.style.transition = 'opacity 95ms ease 0ms, transform 140ms ease 0ms';
-                    lbl.style.opacity = '0';
-                    lbl.style.transform = 'scale(0.35)';
-                }
-            });
-
-            fadeEls.forEach(function (el) {
-                el.classList.add('is-visible');
-            });
-
-            var cleaned = false;
-            var timer = null;
-            function cleanupMorph() {
-                if (cleaned) {
-                    return;
-                }
-                cleaned = true;
-                if (timer) {
-                    clearTimeout(timer);
-                    timer = null;
-                }
-                if (layer.parentNode) {
-                    layer.parentNode.removeChild(layer);
-                }
-                hiddenEls.forEach(function (el) {
-                    el.classList.remove('is-morph-hidden');
-                });
-                fadeEls.forEach(function (el) {
-                    el.classList.remove('voter-morph-fade', 'is-visible');
-                    el.style.transitionDelay = '';
-                });
-                panel.classList.remove('is-morphing');
-                votersContent.style.height = '';
-                votersContent.style.overflow = '';
-                votersContent.style.transition = '';
-                panel._cleanupMorph = null;
-            }
-
-            panel._cleanupMorph = cleanupMorph;
-            timer = setTimeout(cleanupMorph, 350);
         }
 
         var votersToggle = ev.target.closest('[data-voters-toggle]');
@@ -1857,316 +1285,58 @@
     });
 
     // -------------------------------------------------------------------------
-    // Fermeture des modales & confirmation anti-missclick
+    // Mise à jour live du profil dans les cartes (sans reload)
     // -------------------------------------------------------------------------
-    function closeDialogSmooth(dlg) {
-        if (!dlg || typeof dlg.close !== 'function' || !dlg.open) {
+    window.addEventListener('profile:updated', function (ev) {
+        var detail = ev && ev.detail ? ev.detail : {};
+        var uid = Number(detail.user_id || 0);
+        if (!uid) {
             return;
         }
-        if (prefersReducedMotion) {
-            dlg.close();
-            return;
-        }
-        if (dlg.dataset.closing === '1') {
-            return;
-        }
-        dlg.dataset.closing = '1';
-        dlg.classList.add('is-closing');
-        setTimeout(function () {
-            delete dlg.dataset.closing;
-            dlg.classList.remove('is-closing');
-            if (dlg.open) {
-                dlg.close();
-            }
-        }, 155);
-    }
 
-    document.querySelectorAll('[data-close-modal]').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-            var id = btn.getAttribute('data-close-modal');
-            var dlg = document.getElementById(id);
-            closeDialogSmooth(dlg);
-        });
-    });
-
-    document.querySelectorAll('dialog.modal').forEach(function (dlg) {
-        if (dlg.id === 'confirmModal') {
-            return;
-        }
-        dlg.addEventListener('click', function (ev) {
-            if (ev.target === dlg) {
-                closeDialogSmooth(dlg);
-            }
-        });
-        dlg.addEventListener('cancel', function (ev) {
-            if (!prefersReducedMotion) {
-                ev.preventDefault();
-                closeDialogSmooth(dlg);
-            }
-        });
-    });
-
-    var confirmModal = document.getElementById('confirmModal');
-    var confirmModalMessage = document.getElementById('confirmModalMessage');
-    var confirmCancelBtn = document.getElementById('confirmCancelBtn');
-    var confirmCloseBtn = document.getElementById('confirmCloseBtn');
-    var confirmOkBtn = document.getElementById('confirmOkBtn');
-
-    function askConfirm(message, confirmLabel) {
-        if (!confirmModal || !confirmModalMessage || !confirmOkBtn || !confirmCancelBtn || typeof confirmModal.showModal !== 'function') {
-            return Promise.resolve(window.confirm(message));
-        }
-        return new Promise(function (resolve) {
-            confirmModalMessage.textContent = message;
-            confirmOkBtn.textContent = confirmLabel || 'Supprimer';
-
-            function cleanup(result) {
-                confirmOkBtn.removeEventListener('click', onConfirm);
-                confirmCancelBtn.removeEventListener('click', onCancel);
-                if (confirmCloseBtn) {
-                    confirmCloseBtn.removeEventListener('click', onCancel);
-                }
-                confirmModal.removeEventListener('cancel', onEscape);
-                confirmModal.removeEventListener('click', onBackdropClick);
-                closeDialogSmooth(confirmModal);
-                resolve(result);
-            }
-
-            function onConfirm() {
-                cleanup(true);
-            }
-            function onCancel() {
-                cleanup(false);
-            }
-            function onEscape(ev) {
-                ev.preventDefault();
-                cleanup(false);
-            }
-            function onBackdropClick(ev) {
-                if (ev.target === confirmModal) {
-                    cleanup(false);
-                }
-            }
-
-            confirmOkBtn.addEventListener('click', onConfirm);
-            confirmCancelBtn.addEventListener('click', onCancel);
-            if (confirmCloseBtn) {
-                confirmCloseBtn.addEventListener('click', onCancel);
-            }
-            confirmModal.addEventListener('cancel', onEscape);
-            confirmModal.addEventListener('click', onBackdropClick);
-
-            confirmModal.showModal();
-            confirmCancelBtn.focus();
-        });
-    }
-
-    window.askConfirm = askConfirm;
-    window.postApi = postApi;
-
-    // -------------------------------------------------------------------------
-    // Modal : Mon profil (modifier pseudo et photo de profil)
-    // -------------------------------------------------------------------------
-    var profileModal = document.getElementById('profileModal');
-    var openProfileModal = document.getElementById('openProfileModal');
-    var pseudoForm = document.getElementById('pseudoForm');
-    var profilePseudoInput = document.getElementById('profilePseudoInput');
-    var pseudoFeedback = document.getElementById('pseudoFeedback');
-    var avatarForm = document.getElementById('avatarForm');
-    var modalAvatarInput = document.getElementById('modalAvatarInput');
-    var modalAvatarPreview = document.getElementById('modalAvatarPreview');
-    var avatarFeedback = document.getElementById('avatarFeedback');
-    var removeAvatarBtn = document.getElementById('removeAvatarBtn');
-
-    if (openProfileModal && profileModal) {
-        if (modalAvatarPreview && !modalAvatarPreview.dataset.initialHtml) {
-            modalAvatarPreview.dataset.initialHtml = modalAvatarPreview.innerHTML;
-        }
-        openProfileModal.addEventListener('click', function () {
-            closeProfileDropdown();
-            if (pseudoFeedback) {
-                pseudoFeedback.textContent = '';
-                pseudoFeedback.className = 'modal-feedback';
-            }
-            if (avatarFeedback) {
-                avatarFeedback.textContent = '';
-                avatarFeedback.className = 'modal-feedback';
-            }
-            if (modalAvatarInput) {
-                modalAvatarInput.value = '';
-                syncFileDropzone(modalAvatarInput);
-            }
-            if (modalAvatarPreview && modalAvatarPreview.dataset.initialHtml) {
-                modalAvatarPreview.innerHTML = modalAvatarPreview.dataset.initialHtml;
-                modalAvatarPreview.querySelectorAll('img.avatar').forEach(attachAvatarFallback);
-            }
-            profileModal.showModal();
-        });
-    }
-
-    function finishProfileUpdate(detail) {
-        var topName = document.getElementById('currentUserName');
-        if (topName && detail.pseudo) {
-            topName.textContent = detail.pseudo;
-        }
-        document.querySelectorAll('[data-drawer-user-name]').forEach(function (el) {
-            if (detail.pseudo) {
+        if (detail.pseudo) {
+            document.querySelectorAll('.voter-chip[data-voter-id="' + uid + '"] .voter-name').forEach(function (el) {
                 el.textContent = detail.pseudo;
-            }
-        });
-        if (profilePseudoInput && detail.pseudo) {
-            profilePseudoInput.value = detail.pseudo;
-        }
-        var topAvatar = document.getElementById('currentUserAvatar');
-        if (topAvatar && detail.avatar_html) {
-            topAvatar.innerHTML = detail.avatar_html;
-            topAvatar.querySelectorAll('img.avatar').forEach(attachAvatarFallback);
-        }
-        document.querySelectorAll('[data-drawer-user-avatar]').forEach(function (el) {
-            if (detail.avatar_html) {
-                el.innerHTML = detail.avatar_html;
-                el.querySelectorAll('img.avatar').forEach(attachAvatarFallback);
-            }
-        });
-        if (modalAvatarPreview && detail.avatar_html) {
-            var previewHtml = detail.avatar_html.replace('avatar-sm', 'avatar-xl');
-            modalAvatarPreview.innerHTML = previewHtml;
-            modalAvatarPreview.dataset.initialHtml = previewHtml;
-            modalAvatarPreview.querySelectorAll('img.avatar').forEach(attachAvatarFallback);
-        }
-        try {
-            window.dispatchEvent(new CustomEvent('profile:updated', { detail: detail }));
-        } catch (err) {
-            // Ignore si CustomEvent indisponible
-        }
-        var isIndexPage = document.querySelector('.games-list') !== null;
-        if (isIndexPage) {
-            setTimeout(function () {
-                window.location.reload();
-            }, 350);
-        } else if (profileModal && profileModal.open) {
-            setTimeout(function () {
-                if (profileModal.open) {
-                    closeDialogSmooth(profileModal);
-                }
-            }, 450);
-        }
-    }
-
-    if (pseudoForm && profilePseudoInput) {
-        pseudoForm.addEventListener('submit', function (ev) {
-            ev.preventDefault();
-            var fd = new FormData();
-            fd.append('action', 'update_pseudo');
-            fd.append('pseudo', profilePseudoInput.value.trim());
-
-            postApi(fd).then(function (data) {
-                if (!data.ok) {
-                    throw new Error(data.error || 'Impossible de modifier le pseudo.');
-                }
-                if (pseudoFeedback) {
-                    pseudoFeedback.className = 'modal-feedback is-success';
-                    pseudoFeedback.textContent = 'Pseudo mis à jour !';
-                }
-                finishProfileUpdate({
-                    pseudo: data.pseudo,
-                    avatar_html: data.avatar_html
-                });
-            }).catch(function (err) {
-                if (pseudoFeedback) {
-                    pseudoFeedback.className = 'modal-feedback is-error';
-                    pseudoFeedback.textContent = err.message;
+            });
+            document.querySelectorAll('.voter-ring[data-voter-id="' + uid + '"]').forEach(function (ring) {
+                var oldTip = ring.getAttribute('data-tooltip') || '';
+                var sepIdx = oldTip.indexOf(' — ');
+                if (sepIdx !== -1) {
+                    var newTip = detail.pseudo + oldTip.slice(sepIdx);
+                    ring.setAttribute('data-tooltip', newTip);
+                    ring.setAttribute('aria-label', newTip);
                 }
             });
-        });
-    }
+        }
 
-    if (modalAvatarInput && modalAvatarPreview) {
-        modalAvatarInput.addEventListener('change', function () {
-            var file = modalAvatarInput.files && modalAvatarInput.files[0];
-            if (!file) {
-                if (modalAvatarPreview.dataset.initialHtml) {
-                    modalAvatarPreview.innerHTML = modalAvatarPreview.dataset.initialHtml;
-                    modalAvatarPreview.querySelectorAll('img.avatar').forEach(attachAvatarFallback);
-                }
-                return;
-            }
-            var reader = new FileReader();
-            reader.onload = function (ev) {
-                modalAvatarPreview.innerHTML = '';
-                var img = document.createElement('img');
-                img.className = 'avatar avatar-xl';
-                img.src = ev.target.result;
-                img.alt = 'Aperçu';
-                modalAvatarPreview.appendChild(img);
+        if (Object.prototype.hasOwnProperty.call(detail, 'avatar') || detail.pseudo) {
+            var userStub = {
+                pseudo: detail.pseudo || '',
+                avatar: detail.avatar || null,
+                initials: detail.initials || '?',
+                color: detail.color || '#4f46e5'
             };
-            reader.readAsDataURL(file);
-        });
-    }
-
-    function handleAvatarResult(data) {
-        if (avatarFeedback) {
-            avatarFeedback.className = 'modal-feedback is-success';
-            avatarFeedback.textContent = 'Photo mise à jour !';
+            document.querySelectorAll('.voter-chip[data-voter-id="' + uid + '"]').forEach(function (chip) {
+                var oldAv = chip.querySelector('.avatar');
+                if (oldAv) {
+                    if (!userStub.pseudo) {
+                        var nm = chip.querySelector('.voter-name');
+                        userStub.pseudo = nm ? nm.textContent : '';
+                    }
+                    chip.replaceChild(Core.createAvatarNode(userStub, 'avatar-xs'), oldAv);
+                }
+            });
+            document.querySelectorAll('.voter-ring[data-voter-id="' + uid + '"]').forEach(function (ring) {
+                var oldAv = ring.querySelector('.avatar');
+                if (oldAv) {
+                    ring.replaceChild(Core.createAvatarNode(userStub, 'avatar-sm'), oldAv);
+                }
+            });
         }
-        finishProfileUpdate({
-            avatar: data.avatar,
-            avatar_html: data.avatar_html
-        });
-    }
-
-    if (avatarForm) {
-        avatarForm.addEventListener('submit', function (ev) {
-            ev.preventDefault();
-            if (!modalAvatarInput || !modalAvatarInput.files || !modalAvatarInput.files[0]) {
-                if (avatarFeedback) {
-                    avatarFeedback.className = 'modal-feedback is-error';
-                    avatarFeedback.textContent = 'Choisis d\'abord une image.';
-                }
-                return;
-            }
-            var fd = new FormData(avatarForm);
-            fd.append('action', 'update_avatar');
-            postApi(fd).then(function (data) {
-                if (!data.ok) {
-                    throw new Error(data.error || 'Impossible de mettre à jour la photo.');
-                }
-                handleAvatarResult(data);
-            }).catch(function (err) {
-                if (avatarFeedback) {
-                    avatarFeedback.className = 'modal-feedback is-error';
-                    avatarFeedback.textContent = err.message;
-                }
-            });
-        });
-    }
-
-    if (removeAvatarBtn) {
-        removeAvatarBtn.addEventListener('click', function () {
-            askConfirm('Voulez-vous vraiment supprimer votre photo de profil ?', 'Supprimer').then(function (confirmed) {
-                if (!confirmed) {
-                    return;
-                }
-                var fd = new FormData();
-                fd.append('action', 'update_avatar');
-                fd.append('remove_avatar', '1');
-                postApi(fd).then(function (data) {
-                    if (!data.ok) {
-                        throw new Error(data.error || 'Impossible de supprimer la photo.');
-                    }
-                    handleAvatarResult(data);
-                }).catch(function (err) {
-                    if (avatarFeedback) {
-                        avatarFeedback.className = 'modal-feedback is-error';
-                        avatarFeedback.textContent = err.message;
-                    }
-                });
-            });
-        });
-    }
+    });
 
     // -------------------------------------------------------------------------
-    // Tags sur les jeux (ajout rapide, création de tag manquant, suppression)
+    // Tags sur les jeux (ajout rapide, création, suppression avec confirmation)
     // -------------------------------------------------------------------------
     var allTags = Array.isArray(window.__ALL_TAGS__) ? window.__ALL_TAGS__ : [];
     var gameTagsModal = document.getElementById('gameTagsModal');
@@ -2228,9 +1398,9 @@
         btn.type = 'button';
         btn.className = 'tag-add-inline-btn js-open-form-tag-modal';
         btn.dataset.tagTarget = targetMode;
-        btn.title = 'Créer ou gérer des tags';
+        btn.setAttribute('data-tooltip', 'Créer ou gérer des tags');
         btn.setAttribute('aria-label', 'Créer ou gérer des tags');
-        btn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+        btn.innerHTML = Core.svgIcon('plus', 14);
         return btn;
     }
 
@@ -2273,6 +1443,7 @@
         allTags.forEach(function (t) {
             var lbl = document.createElement('label');
             lbl.className = 'tag-check';
+            lbl.style.setProperty('--tag-dot', t.color || Core.tagRoleColor(t.name));
             var cb = document.createElement('input');
             cb.type = 'checkbox';
             cb.name = 'tag_ids[]';
@@ -2363,7 +1534,7 @@
             }
         }
         if (listSearchInput && normalizeSearch(listSearchInput.value) !== '') {
-            applyIndexFilters(false);
+            applyIndexFilters(false, true);
         }
     }
 
@@ -2388,7 +1559,9 @@
             return;
         }
         toggleTagDeleteModeBtn.classList.toggle('is-active', tagDeleteMode);
-        toggleTagDeleteModeBtn.textContent = tagDeleteMode ? '✓ Terminer la suppression' : '🗑️ Supprimer des tags';
+        toggleTagDeleteModeBtn.innerHTML = tagDeleteMode
+            ? Core.svgIcon('check', 14) + '<span>Terminer la suppression</span>'
+            : Core.svgIcon('trash', 14) + '<span>Supprimer des tags</span>';
     }
 
     function toggleTagOnModalGame(gameId, tagId, attach) {
@@ -2426,6 +1599,7 @@
                 tagModalFeedback.className = 'modal-feedback is-error';
                 tagModalFeedback.textContent = err.message;
             }
+            showToast(err.message || 'Erreur lors de la mise à jour du tag.', 'error');
         });
     }
 
@@ -2451,6 +1625,7 @@
                     var chip = document.createElement('button');
                     chip.type = 'button';
                     chip.className = 'tag-toggle-pill is-active';
+                    chip.style.setProperty('--tag-dot', t.color || Core.tagRoleColor(t.name));
                     chip.title = 'Cliquer pour retirer de ce jeu';
                     chip.textContent = t.name + ' ×';
                     chip.addEventListener('click', function () {
@@ -2500,6 +1675,7 @@
             var btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'tag-toggle-pill' + (isOn ? ' is-active' : '');
+            btn.style.setProperty('--tag-dot', t.color || Core.tagRoleColor(t.name));
             btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
             btn.textContent = (isOn ? '✓ ' : '') + t.name;
             btn.addEventListener('click', function () {
@@ -2517,13 +1693,21 @@
             var delBtn = document.createElement('button');
             delBtn.type = 'button';
             delBtn.className = 'tag-delete-global';
-            delBtn.title = 'Supprimer ce tag définitivement';
+            delBtn.setAttribute('data-tooltip', 'Supprimer ce tag définitivement');
             delBtn.setAttribute('aria-label', 'Supprimer le tag ' + t.name);
-            delBtn.textContent = '🗑️';
+            delBtn.innerHTML = Core.svgIcon('trash', 13);
             delBtn.addEventListener('click', function () {
+                var usageCount = typeof t.usage_count === 'number'
+                    ? t.usage_count
+                    : document.querySelectorAll('.js-remove-game-tag[data-tag-id="' + t.id + '"]').length;
+                var impactMsg = usageCount > 0
+                    ? ('Impact : ce tag sera retiré de ' + usageCount + ' jeu' + (usageCount > 1 ? 'x' : '') + ' pour tout le groupe.')
+                    : 'Aucun jeu n\'utilise actuellement ce tag.';
+
                 askConfirm(
-                    'Voulez-vous vraiment supprimer définitivement le tag « ' + t.name + ' » de tous les jeux ? Cette action est irréversible.',
-                    'Oui, supprimer'
+                    'Voulez-vous vraiment supprimer définitivement le tag « ' + t.name + ' » ? Cette action est irréversible.',
+                    'Oui, supprimer',
+                    { title: 'Supprimer un tag global', impact: impactMsg }
                 ).then(function (confirmed) {
                     if (!confirmed) {
                         return;
@@ -2545,6 +1729,7 @@
                             return Number(id) !== Number(t.id);
                         });
                         renderTagModalPills(gameId, remainingActive);
+                        showToast('Tag « ' + t.name + ' » supprimé.', 'info');
                         if (tagModalFeedback) {
                             tagModalFeedback.className = 'modal-feedback is-success';
                             tagModalFeedback.textContent = 'Tag « ' + t.name + ' » supprimé.';
@@ -2689,6 +1874,7 @@
     var editGameModal = document.getElementById('editGameModal');
     var editGameForm = document.getElementById('editGameForm');
     var editGameFeedback = document.getElementById('editGameFeedback');
+    var editGameSubmitBtn = document.getElementById('editGameSubmitBtn');
 
     document.addEventListener('click', function (ev) {
         var removeTagBtn = ev.target.closest('.js-remove-game-tag');
@@ -2717,8 +1903,9 @@
                     }
                     var newIds = (data.game_tags || []).map(function (gt) { return Number(gt.id); });
                     updateGameTagsDOM(rgid, data.game_tags_html, newIds);
+                    showToast('Tag « ' + tagLabel + ' » retiré', 'info');
                 }).catch(function (err) {
-                    window.alert(err.message);
+                    showToast(err.message || 'Suppression du tag impossible.', 'error');
                 });
             });
             return;
@@ -2785,6 +1972,7 @@
             renderTagModalPills(0, checkedIds);
             gameTagsModal.classList.remove('is-closing');
             gameTagsModal.showModal();
+            syncTagsFromServer(0);
             if (quickTagNameInput && !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) {
                 quickTagNameInput.focus();
             }
@@ -2800,7 +1988,26 @@
             document.getElementById('editGameTitle').value = editBtn.dataset.title || '';
             document.getElementById('editGamePrice').value = editBtn.dataset.price || '0.00';
             document.getElementById('editGameDesc').value = editBtn.dataset.description || '';
-            document.getElementById('editGameImageUrl').value = editBtn.dataset.imageUrl || '';
+
+            var rawImgUrl = editBtn.dataset.imageUrl || '';
+            var isLocalUpload = rawImgUrl.indexOf('uploads/games/') === 0;
+            var imgUrlInput = document.getElementById('editGameImageUrl');
+            var editBox = document.getElementById('editGameCoverUploader');
+            var keepInput = document.getElementById('editGameKeepExisting');
+            var removeInput = document.getElementById('editGameRemoveImage');
+
+            if (isLocalUpload) {
+                if (imgUrlInput) { imgUrlInput.value = ''; }
+                if (editBox) { editBox.dataset.existingLocalSrc = rawImgUrl; }
+                if (keepInput) { keepInput.value = '1'; }
+                if (removeInput) { removeInput.value = '0'; }
+            } else {
+                if (imgUrlInput) { imgUrlInput.value = rawImgUrl; }
+                if (editBox) { delete editBox.dataset.existingLocalSrc; }
+                if (keepInput) { keepInput.value = '0'; }
+                if (removeInput) { removeInput.value = '0'; }
+            }
+
             var storeUrlField = document.getElementById('editGameStoreUrl');
             if (storeUrlField) {
                 storeUrlField.value = editBtn.dataset.storeUrl || '';
@@ -2813,7 +2020,7 @@
             if (fileField) {
                 fileField.value = '';
             }
-            syncCoverUploader(document.getElementById('editGameCoverUploader'));
+            syncCoverUploader(editBox);
             if (editGameFeedback) {
                 editGameFeedback.textContent = '';
                 editGameFeedback.className = 'modal-feedback';
@@ -2831,9 +2038,15 @@
         if (delBtn) {
             var gid = delBtn.dataset.gameId;
             var title = delBtn.dataset.title || 'ce jeu';
+            var votesCount = Number(delBtn.dataset.votesCount || 0);
+            var impactTxt = votesCount > 0
+                ? ('Impact : ' + votesCount + ' vote' + (votesCount > 1 ? 's' : '') + ' enregistré' + (votesCount > 1 ? 's' : '') + ' sur ce jeu seront définitivement supprimés.')
+                : 'Aucun vote enregistré sur ce jeu pour le moment.';
+
             askConfirm(
-                'Voulez-vous vraiment supprimer définitivement « ' + title + ' » et tous ses votes ? Cette action est irréversible.',
-                'Oui, supprimer'
+                'Voulez-vous vraiment supprimer définitivement « ' + title + ' » ? Cette action est irréversible.',
+                'Oui, supprimer',
+                { title: 'Supprimer un jeu', impact: impactTxt }
             ).then(function (confirmed) {
                 if (!confirmed) {
                     return;
@@ -2847,16 +2060,18 @@
                     }
                     var row = document.getElementById('game-' + gid);
                     if (row) {
-                        row.remove();
+                        var remainingRows = document.querySelectorAll('.game-row');
+                        flipAnimate(remainingRows, function () {
+                            row.remove();
+                        }, { duration: 240 });
                     }
-                    var countEl = document.querySelector('.games-count');
-                    if (countEl) {
-                        var remaining = document.querySelectorAll('.game-row').length;
-                        countEl.textContent = remaining + (remaining > 1 ? ' jeux' : ' jeu');
-                    }
+                    var remaining = document.querySelectorAll('.game-row').length;
+                    Core.updateGamesCountBadges(remaining);
+                    updateVoteProgressBar();
                     syncHideVotedControls();
+                    showToast('Jeu « ' + title + ' » supprimé.', 'info');
                 }).catch(function (err) {
-                    window.alert(err.message);
+                    showToast(err.message || 'Suppression impossible.', 'error');
                 });
             });
         }
@@ -2865,6 +2080,9 @@
     if (editGameForm) {
         editGameForm.addEventListener('submit', function (ev) {
             ev.preventDefault();
+            if (editGameSubmitBtn) {
+                editGameSubmitBtn.disabled = true;
+            }
             var fd = new FormData(editGameForm);
             fd.append('action', 'edit_game');
 
@@ -2880,6 +2098,7 @@
                 var g = data.game;
                 var row = document.getElementById('game-' + g.id);
                 if (row) {
+                    row.dataset.price = g.price;
                     var titleEl = row.querySelector('.game-title');
                     var descEl = row.querySelector('.game-desc');
                     var priceEl = row.querySelector('.price-pill');
@@ -2913,12 +2132,12 @@
                             img.src = g.image_url;
                             img.alt = g.title;
                             img.loading = 'lazy';
-                            attachImageFallback(img);
+                            Core.attachImageFallback(img);
                             coverEl.appendChild(img);
                         } else {
                             var ph = document.createElement('div');
                             ph.className = 'game-cover-placeholder';
-                            ph.textContent = '🎮 Aucune image';
+                            ph.innerHTML = Core.svgIcon('gamepad', 22) + '<span>Aucune image</span>';
                             coverEl.appendChild(ph);
                         }
                     }
@@ -2952,23 +2171,36 @@
                 if (editGameModal) {
                     closeDialogSmooth(editGameModal);
                 }
+                showToast('« ' + g.title + ' » mis à jour !', 'success');
             }).catch(function (err) {
                 if (editGameFeedback) {
                     editGameFeedback.className = 'modal-feedback is-error';
                     editGameFeedback.textContent = err.message;
+                }
+            }).finally(function () {
+                if (editGameSubmitBtn) {
+                    editGameSubmitBtn.disabled = false;
                 }
             });
         });
     }
 
     // -------------------------------------------------------------------------
-    // Bouton flottant « Ajouter un jeu » & modale associée
+    // Bouton flottant « Ajouter un jeu » (morphing vers icône + au scroll) & Import Steam
     // -------------------------------------------------------------------------
     var floatingAddWrap = document.getElementById('floatingAddWrap');
     var openAddGameModalBtn = document.getElementById('openAddGameModalBtn');
     var addGameModal = document.getElementById('addGameModal');
+    var addGameForm = document.getElementById('addGameForm');
+    var addGameSubmitBtn = document.getElementById('addGameSubmitBtn');
     var addGameModalFeedback = document.getElementById('addGameModalFeedback');
     var addGameTitleInput = document.getElementById('addGameTitleInput');
+    var addGamePriceInput = document.getElementById('addGamePriceInput');
+    var addGameDescInput = document.getElementById('addGameDescInput');
+    var addGameStoreUrl = document.getElementById('addGameStoreUrl');
+    var addGameImageUrl = document.getElementById('addGameImageUrl');
+    var steamLookupInput = document.getElementById('steamLookupInput');
+    var steamLookupBtn = document.getElementById('steamLookupBtn');
 
     function syncFloatingAddTopbarOffset() {
         if (!floatingAddWrap) {
@@ -2981,9 +2213,37 @@
         }
     }
 
+    function syncFloatingAddCompact() {
+        if (!openAddGameModalBtn) {
+            return;
+        }
+        var isDesktop = window.innerWidth > 860;
+        var compact = isDesktop && window.scrollY >= 72;
+        openAddGameModalBtn.classList.toggle('is-compact', compact);
+        if (compact) {
+            openAddGameModalBtn.setAttribute('data-tooltip', 'Ajouter un nouveau jeu');
+        } else {
+            openAddGameModalBtn.removeAttribute('data-tooltip');
+        }
+    }
+
     if (floatingAddWrap) {
         syncFloatingAddTopbarOffset();
-        window.addEventListener('resize', syncFloatingAddTopbarOffset);
+        syncFloatingAddCompact();
+        window.addEventListener('resize', function () {
+            syncFloatingAddTopbarOffset();
+            syncFloatingAddCompact();
+        });
+        var scrollRaf = 0;
+        window.addEventListener('scroll', function () {
+            if (scrollRaf) {
+                return;
+            }
+            scrollRaf = window.requestAnimationFrame(function () {
+                scrollRaf = 0;
+                syncFloatingAddCompact();
+            });
+        }, { passive: true });
         if (document.fonts && document.fonts.ready) {
             document.fonts.ready.then(syncFloatingAddTopbarOffset);
         }
@@ -3014,6 +2274,163 @@
         });
     }
 
+    // Import Steam en 1 clic
+    function runSteamImport() {
+        if (!steamLookupInput || !steamLookupBtn) {
+            return;
+        }
+        var raw = steamLookupInput.value.trim();
+        if (!raw) {
+            if (addGameModalFeedback) {
+                addGameModalFeedback.className = 'modal-feedback is-error';
+                addGameModalFeedback.textContent = 'Colle un lien Steam ou un AppID avant d\'importer.';
+                addGameModalFeedback.hidden = false;
+            }
+            steamLookupInput.focus();
+            return;
+        }
+
+        steamLookupBtn.disabled = true;
+        steamLookupBtn.textContent = 'Import…';
+        if (addGameModalFeedback) {
+            addGameModalFeedback.hidden = true;
+            addGameModalFeedback.textContent = '';
+        }
+
+        var fd = new FormData();
+        fd.append('action', 'steam_lookup');
+        fd.append('query', raw);
+
+        postApi(fd).then(function (data) {
+            if (!data.ok) {
+                throw new Error(data.error || 'Import Steam impossible.');
+            }
+            if (addGameTitleInput && data.title) { addGameTitleInput.value = data.title; }
+            if (addGamePriceInput && data.price !== undefined) { addGamePriceInput.value = data.price; }
+            if (addGameDescInput && data.description) { addGameDescInput.value = data.description; }
+            if (addGameStoreUrl && data.store_url) { addGameStoreUrl.value = data.store_url; }
+
+            var addFile = document.getElementById('addGameFileInput');
+            if (addFile) { addFile.value = ''; }
+            if (addGameImageUrl && data.image_url) {
+                addGameImageUrl.value = data.image_url;
+            }
+            syncCoverUploader(document.getElementById('addGameCoverUploader'));
+
+            if (Array.isArray(data.suggested_tag_ids) && addGameTagsList) {
+                var suggSet = {};
+                data.suggested_tag_ids.forEach(function (id) { suggSet[Number(id)] = true; });
+                addGameTagsList.querySelectorAll('input[type="checkbox"]').forEach(function (cb) {
+                    if (suggSet[Number(cb.value)]) {
+                        cb.checked = true;
+                    }
+                });
+                updateSelectedCount(addGameTagsList, addGameTagsCount);
+            }
+
+            if (addGameModalFeedback) {
+                addGameModalFeedback.className = 'modal-feedback is-success';
+                addGameModalFeedback.textContent = 'Fiche Steam importée ! Vérifie les infos puis ajoute le jeu.';
+                addGameModalFeedback.hidden = false;
+            }
+            showToast('Fiche « ' + data.title + ' » pré-remplie depuis Steam', 'success');
+        }).catch(function (err) {
+            if (addGameModalFeedback) {
+                addGameModalFeedback.className = 'modal-feedback is-error';
+                addGameModalFeedback.textContent = err.message || 'Impossible d\'importer depuis Steam.';
+                addGameModalFeedback.hidden = false;
+            }
+        }).finally(function () {
+            steamLookupBtn.disabled = false;
+            steamLookupBtn.textContent = 'Importer';
+        });
+    }
+
+    if (steamLookupBtn) {
+        steamLookupBtn.addEventListener('click', runSteamImport);
+    }
+    if (steamLookupInput) {
+        steamLookupInput.addEventListener('keydown', function (ev) {
+            if (ev.key === 'Enter') {
+                ev.preventDefault();
+                runSteamImport();
+            }
+        });
+    }
+
+    // Soumission AJAX de l'ajout de jeu (conserve les champs en cas d'erreur)
+    if (addGameForm) {
+        addGameForm.addEventListener('submit', function (ev) {
+            ev.preventDefault();
+            if (addGameSubmitBtn) {
+                addGameSubmitBtn.disabled = true;
+            }
+            if (addGameModalFeedback) {
+                addGameModalFeedback.hidden = true;
+                addGameModalFeedback.textContent = '';
+            }
+
+            var fd = new FormData(addGameForm);
+            fd.set('action', 'add_game');
+
+            postApi(fd).then(function (data) {
+                if (!data.ok) {
+                    throw new Error(data.error || 'Impossible d\'ajouter ce jeu.');
+                }
+                if (Array.isArray(data.all_tags)) {
+                    allTags = data.all_tags;
+                    refreshAddGameTagsList();
+                    refreshEditGameTagsList();
+                }
+
+                var listEl = document.getElementById('gamesList');
+                if (listEl && data.row_html) {
+                    var temp = document.createElement('div');
+                    temp.innerHTML = data.row_html;
+                    var newRow = temp.firstElementChild;
+                    if (newRow) {
+                        newRow.classList.add('anim-reveal', 'is-visible', 'is-highlighted');
+                        listEl.appendChild(newRow);
+                        newRow.querySelectorAll('.game-cover-img').forEach(Core.attachImageFallback);
+                        newRow.querySelectorAll('img.avatar').forEach(Core.attachAvatarFallback);
+                        syncAllVoteIndicators(false);
+                        setTimeout(function () {
+                            newRow.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'center' });
+                        }, 80);
+                        setTimeout(function () {
+                            newRow.classList.remove('is-highlighted');
+                        }, 1800);
+                    }
+                }
+
+                if (typeof data.games_count === 'number') {
+                    Core.updateGamesCountBadges(data.games_count);
+                }
+                updateVoteProgressBar();
+                syncHideVotedControls();
+
+                addGameForm.reset();
+                if (steamLookupInput) { steamLookupInput.value = ''; }
+                syncCoverUploader(document.getElementById('addGameCoverUploader'));
+                updateSelectedCount(addGameTagsList, addGameTagsCount);
+                if (addGameModal) {
+                    closeDialogSmooth(addGameModal);
+                }
+                showToast('Jeu « ' + (data.game ? data.game.title : '') + ' » ajouté !', 'success');
+            }).catch(function (err) {
+                if (addGameModalFeedback) {
+                    addGameModalFeedback.className = 'modal-feedback is-error';
+                    addGameModalFeedback.textContent = err.message || 'Impossible d\'ajouter ce jeu.';
+                    addGameModalFeedback.hidden = false;
+                }
+            }).finally(function () {
+                if (addGameSubmitBtn) {
+                    addGameSubmitBtn.disabled = false;
+                }
+            });
+        });
+    }
+
     if (addGameModal && window.location.hash === '#add-game') {
         var pageErrorAlert = document.querySelector('.alert.alert-error');
         if (addGameModalFeedback && pageErrorAlert) {
@@ -3026,4 +2443,73 @@
             window.history.replaceState(null, '', window.location.pathname + window.location.search);
         }
     }
+
+    // -------------------------------------------------------------------------
+    // Synchro douce AJAX (Pull-to-refresh mobile & retour sur l'onglet)
+    // -------------------------------------------------------------------------
+    function syncIndexStateFromServer(doneCb) {
+        if (!document.getElementById('gamesList')) {
+            if (typeof doneCb === 'function') { doneCb(); }
+            return;
+        }
+        var fd = new FormData();
+        fd.append('action', 'sync_state');
+        fd.append('page', 'index');
+        postApi(fd).then(function (data) {
+            if (!data.ok || !data.payload) {
+                return;
+            }
+            var p = data.payload;
+            var votersMap = p.voters_by_game || {};
+            var consensusMap = p.consensus_by_game || {};
+            Object.keys(votersMap).forEach(function (gid) {
+                if (inFlightVoteByGame[gid]) {
+                    return;
+                }
+                var votersPanel = document.querySelector('[data-voters-panel="' + gid + '"]');
+                if (votersPanel) {
+                    replaceVotersContentWithFlip(votersPanel, votersMap[gid]);
+                }
+                var row = document.getElementById('game-' + gid);
+                if (row && consensusMap[gid]) {
+                    updateConsensusBar(row, consensusMap[gid]);
+                }
+            });
+            if (Array.isArray(p.games)) {
+                Core.updateGamesCountBadges(p.games.length);
+            }
+            if (Array.isArray(p.tags)) {
+                allTags = p.tags;
+            }
+        }).catch(function () {
+            // Silencieux en arrière-plan
+        }).finally(function () {
+            if (typeof doneCb === 'function') {
+                doneCb();
+            }
+        });
+    }
+
+    window.addEventListener('app:soft-refresh', function (ev) {
+        if (!document.getElementById('gamesList')) {
+            return;
+        }
+        ev.preventDefault();
+        syncIndexStateFromServer(function () {
+            if (ev.detail && typeof ev.detail.done === 'function') {
+                ev.detail.done();
+            }
+            showToast('Votes synchronisés', 'info', 1800);
+        });
+    });
+
+    var lastVisibleSync = Date.now();
+    document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible' && document.getElementById('gamesList')) {
+            if (Date.now() - lastVisibleSync > 25000) {
+                lastVisibleSync = Date.now();
+                syncIndexStateFromServer();
+            }
+        }
+    });
 })();
